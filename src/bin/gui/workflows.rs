@@ -135,25 +135,18 @@ impl App {
             .collect();
         self.layer = self.layer.min(self.show_layers.len().saturating_sub(1));
     }
-    pub(super) fn open_graph(&mut self, path: PathBuf) {
-        match std::fs::read_to_string(&path)
-            .map_err(|e| format!("{}: {e}", path.display()))
-            .and_then(|s| Graph::parse(&s))
-        {
-            Ok(graph) => {
-                self.graph = Some(graph);
-                self.cursor = 0;
-                self.graph_zoom = 1;
-            }
-            Err(e) => self.status = e,
-        }
+    pub(super) fn load_graph(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let graph = Graph::parse(&text)?;
+        self.graph = Some(graph);
+        self.cursor = 0;
+        self.graph_zoom = 1;
+        Ok(())
     }
 
     pub(super) fn graph_menu(&mut self, ui: &mut egui::Ui) {
         if ui.button("Open graph…").clicked() {
-            if let Some(p) = rfd::FileDialog::new().pick_file() {
-                self.open_graph(p);
-            }
+            self.prompt_file(FileAction::OpenGraph);
             ui.close_menu();
         }
         if ui
@@ -181,37 +174,88 @@ impl App {
     pub(super) fn graph_window(&mut self, ctx: &egui::Context) {
         let Some(g) = &mut self.graph else { return };
         let mut open = true;
+        let mut save = false;
         egui::Window::new("Waveforms")
             .open(&mut open)
             .default_width(580.)
             .vscroll(true)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if ui.button("Save graph…").clicked() {
-                        if let Some(p) = rfd::FileDialog::new()
-                            .set_file_name("waveforms.sim")
-                            .save_file()
-                        {
-                            if let Err(e) = std::fs::File::create(p)
-                                .map_err(|e| e.to_string())
-                                .and_then(|f| g.write(std::io::BufWriter::new(f)))
-                            {
-                                self.status = e;
-                            }
-                        }
-                    }
+                    save = ui.button("Save graph…").clicked();
                     ui.label(format!("{} samples", g.samples));
                 });
                 ui.add(egui::Slider::new(&mut self.cursor, 0..=g.samples - 1).text("Cursor"));
                 ui.add(egui::Slider::new(&mut self.graph_zoom, 1..=64).text("Zoom"));
-                match g.bus_values(self.cursor, self.bus_threshold) {
+                let length = g.samples.div_ceil(self.graph_zoom).max(2).min(g.samples);
+                let start = self
+                    .cursor
+                    .saturating_sub(length / 2)
+                    .min(g.samples - length);
+                match g.bus_waveforms(start..start + length, self.bus_threshold) {
                     Ok(buses) if !buses.is_empty() => {
                         ui.add(
                             egui::Slider::new(&mut self.bus_threshold, 0.01..=1.)
                                 .text("Bus threshold"),
                         );
-                        for (name, value) in buses {
-                            ui.label(format!("{name}  {value}"));
+                        for bus in buses {
+                            let value = bus
+                                .segments
+                                .iter()
+                                .find(|segment| segment.samples.contains(&self.cursor))
+                                .map_or("", |segment| segment.value.as_str());
+                            ui.label(format!("{}   {value}", bus.name));
+                            let (rect, response) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 30.),
+                                egui::Sense::click_and_drag(),
+                            );
+                            let painter = ui.painter_at(rect);
+                            painter.rect_filled(rect, 0., Color32::from_gray(22));
+                            if let Some(pos) = response.interact_pointer_pos() {
+                                let fraction = ((pos.x - rect.left()) / rect.width()).clamp(0., 1.);
+                                self.cursor =
+                                    start + ((fraction * length as f32) as usize).min(length - 1);
+                            }
+                            let screen = |sample| {
+                                rect.left() + rect.width() * (sample - start) as f32 / length as f32
+                            };
+                            for segment in bus.segments {
+                                let left = screen(segment.samples.start);
+                                let right = screen(segment.samples.end);
+                                let top = rect.top() + 4.;
+                                let bottom = rect.bottom() - 4.;
+                                let mid = rect.center().y;
+                                let corner = ((right - left) * 0.2).min(5.);
+                                let color = if segment.value.contains('?') {
+                                    Color32::GOLD
+                                } else {
+                                    Color32::LIGHT_GREEN
+                                };
+                                painter.add(egui::Shape::closed_line(
+                                    vec![
+                                        Pos2::new(left, mid),
+                                        Pos2::new(left + corner, top),
+                                        Pos2::new(right - corner, top),
+                                        Pos2::new(right, mid),
+                                        Pos2::new(right - corner, bottom),
+                                        Pos2::new(left + corner, bottom),
+                                    ],
+                                    Stroke::new(1.0_f32, color),
+                                ));
+                                if right - left > 8. * segment.value.len() as f32 + 6. {
+                                    painter.text(
+                                        Pos2::new((left + right) / 2., mid),
+                                        egui::Align2::CENTER_CENTER,
+                                        segment.value,
+                                        egui::FontId::monospace(12.),
+                                        color,
+                                    );
+                                }
+                            }
+                            painter.vline(
+                                screen(self.cursor),
+                                rect.y_range(),
+                                Stroke::new(1.0_f32, Color32::GRAY),
+                            );
                         }
                     }
                     Ok(_) => {}
@@ -219,11 +263,6 @@ impl App {
                         ui.label(e);
                     }
                 }
-                let length = g.samples.div_ceil(self.graph_zoom).max(2).min(g.samples);
-                let start = self
-                    .cursor
-                    .saturating_sub(length / 2)
-                    .min(g.samples - length);
                 for (is_clock, t) in g
                     .traces
                     .iter_mut()
@@ -290,6 +329,8 @@ impl App {
             });
         if !open {
             self.graph = None;
+        } else if save {
+            self.prompt_file(FileAction::SaveGraph);
         }
     }
 }

@@ -1,5 +1,5 @@
 use qcadesigner_rs::{
-    coherence::{self, Clock, Dynamics, Method},
+    coherence::{self, Clock, DiagnosticOptions, Dynamics, Method},
     experiment::{Sweep, TruthTable, Verification},
     legacy::{Design, VectorTable},
     sim::{self, Config, Inputs},
@@ -21,7 +21,11 @@ qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|rename-lay
   rename-layer --layer N --name NAME; remove-empty-layer --layer N;
   add-bus --name NAME --cells IDS (in bit order); remove-bus --name NAME.
 qca graph-csv GRAPH --output traces.csv
-qca inspect CIRCUIT.qca
+qca inspect CIRCUIT.qca [--annotations true]
+qca print CIRCUIT.qca --output PAGE.html [--landscape true --monochrome true --letter true]
+qca edit CIRCUIT --op add-annotation|set-annotation|remove-annotation|apply-region --output NEW.qca
+  Add/set: --x NM --y NM --width NM --height NM, plus --label TEXT or --phase 0..3.
+  Set/remove/apply: --annotation N. Apply supports optional --layer N.
 qca move CIRCUIT.qca --cell c0001 --dx 2.5 --dy -1 --output modified.qca
 qca simulate CIRCUIT.qca --output traces.csv [--samples 12800] [--truth-table truth.csv --cycles 4]
 qca experiment CIRCUIT.qca --cells c0002,c0003 --radius 5 --step 1 --truth-table truth.csv --cycles 4 --phase 0.5 --output experiment.csv
@@ -35,6 +39,7 @@ simulate --format csv|qcad selects the waveform file format.
   --verify-phase FRACTION --truth-table TABLE --cycles N [--threshold 0.5] checks the last cycle of each row.
 Coherence/energy: --duration SEC --time-step SEC --temperature K --relaxation SEC --method euler|rk4.
 Energy: --energy-output FILE --cell-energy-output FILE --clock-period SEC --input-period SEC --slope-time SEC
+  --trace-cell ID --diagnostic-output FILE [--diagnostic-stride 1] records selected-cell SI time series.
   --clock-type gaussian|cosine|ramp --zero-mode true|false. Energy CSV reports complete cycles in eV."#;
 fn opt(args: &[String]) -> Result<BTreeMap<String, String>> {
     let mut m = BTreeMap::new();
@@ -115,6 +120,30 @@ fn run() -> Result<()> {
         ));
     }
     let mut d = Design::load(&a[1])?;
+    if a[0] == "print" {
+        if m.keys()
+            .any(|k| !["output", "landscape", "monochrome", "letter"].contains(&k.as_str()))
+        {
+            return Err("unknown print option".into());
+        }
+        let options = qcadesigner_rs::print::Options {
+            landscape: parse(&m, "landscape", false)?,
+            monochrome: parse(&m, "monochrome", false)?,
+            letter: parse(&m, "letter", false)?,
+        };
+        let title = std::path::Path::new(&a[1])
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("QCA design");
+        let mut page = Vec::new();
+        qcadesigner_rs::print::write_html(&d, title, options, &mut page)?;
+        return fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(req(&m, "output")?)
+            .and_then(|mut file| file.write_all(&page))
+            .map_err(|e| e.to_string());
+    }
     if a[0] == "edit" {
         return edit::run(&mut d, &m);
     }
@@ -149,7 +178,7 @@ fn run() -> Result<()> {
         ]);
     }
     match a[0].as_str() {
-        "inspect" => {}
+        "inspect" => allowed.push("annotations"),
         "move" => allowed.extend(["cell", "dx", "dy", "output"]),
         "simulate" => {
             allowed.extend(["vector-table", "format", "verify-phase", "threshold"]);
@@ -176,6 +205,9 @@ fn run() -> Result<()> {
                 allowed.extend([
                     "energy-output",
                     "cell-energy-output",
+                    "diagnostic-output",
+                    "trace-cell",
+                    "diagnostic-stride",
                     "clock-period",
                     "input-period",
                     "slope-time",
@@ -197,6 +229,22 @@ fn run() -> Result<()> {
 
     match a[0].as_str() {
         "inspect" => {
+            if parse(&m, "annotations", false)? {
+                println!("annotation\tx_nm\ty_nm\twidth_nm\theight_nm\tkind");
+                for (index, a) in d.annotations().iter().enumerate() {
+                    let b = a.bounds;
+                    println!(
+                        "{}\t{}\t{}\t{}\t{}\t{:?}",
+                        index + 1,
+                        b.x,
+                        b.y,
+                        b.width,
+                        b.height,
+                        a.kind
+                    );
+                }
+                return Ok(());
+            }
             println!("ID\tlayer\tx_nm\ty_nm\tclock\tfunction\tlabel");
             for c in &d.cells {
                 println!(
@@ -282,6 +330,17 @@ fn run() -> Result<()> {
             let s = if dynamic {
                 let mut opt = Dynamics::new(engine == "energy");
                 opt.dt = parse(&m, "time-step", opt.dt)?;
+                if m.contains_key("trace-cell")
+                    || m.contains_key("diagnostic-output")
+                    || m.contains_key("diagnostic-stride")
+                {
+                    req(&m, "diagnostic-output")?;
+                    opt.diagnostic = Some(DiagnosticOptions {
+                        cell: id(&req(&m, "trace-cell")?)?,
+                        stride: parse(&m, "diagnostic-stride", 1)?,
+                    });
+                }
+
                 opt.duration = parse(&m, "duration", opt.duration)?;
                 opt.temperature = parse(&m, "temperature", opt.temperature)?;
                 opt.relaxation = parse(&m, "relaxation", opt.relaxation)?;
@@ -366,6 +425,15 @@ fn run() -> Result<()> {
                             info.write_cell_energy(file)?;
                         }
                     }
+                }
+                if let Some(trace) = &info.diagnostic {
+                    let path = req(&m, "diagnostic-output")?;
+                    let file = fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&path)
+                        .map_err(|e| format!("{path}: {e}"))?;
+                    trace.write_csv(BufWriter::new(file))?;
                 }
                 if let Some(cycles) = &info.cycles {
                     eprintln!(

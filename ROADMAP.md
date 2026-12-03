@@ -176,3 +176,5 @@ no coherence or energy engine was started.
 ## Review branch port
 
 See [current parity, provenance, and remaining work](PORTING.md#current-parity). This supersedes the historical feature inventory and scope in the prior validation entries.
+
+The follow-up adds native drawing labels, editable clock regions with explicit phase application, a print-ready page, selected-cell energy trace comparison, bus lanes, and path dialogs. See [compatibility and acceptance notes](PORTING.md#drawing-clock-regions-print-and-diagnostics).

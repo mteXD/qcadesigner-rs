@@ -243,6 +243,27 @@ impl Editor {
     pub fn remove_bus(&mut self, name: &str) -> Result<()> {
         self.transaction(|d| d.remove_bus(name))
     }
+    pub fn add_annotation(
+        &mut self,
+        bounds: crate::legacy::Bounds,
+        kind: crate::legacy::AnnotationKind,
+    ) -> Result<usize> {
+        self.transaction(|d| d.add_annotation(bounds, kind))
+    }
+    pub fn edit_annotation(
+        &mut self,
+        id: usize,
+        bounds: crate::legacy::Bounds,
+        kind: crate::legacy::AnnotationKind,
+    ) -> Result<()> {
+        self.transaction(|d| d.edit_annotation(id, bounds, kind))
+    }
+    pub fn remove_annotation(&mut self, id: usize) -> Result<()> {
+        self.transaction(|d| d.remove_annotation(id))
+    }
+    pub fn apply_clock_region(&mut self, id: usize, layer: Option<usize>) -> Result<usize> {
+        self.transaction(|d| d.apply_clock_region(id, layer))
+    }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

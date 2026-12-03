@@ -1,6 +1,8 @@
 """Generate wire waveforms and full-cycle energy totals from the pinned C executable."""
 from pathlib import Path
+import argparse
 import csv
+import os
 import re
 import subprocess
 import sys
@@ -11,7 +13,7 @@ sys.path.insert(0, str(HERE.parent / "reference"))
 from build import build, replace_once, ROOT, UPSTREAM
 from regenerate import labelled_copy
 
-def generate(directory):
+def generate(directory, trace_only=False):
     fixture = ROOT / "tests/reference"
     work = Path(directory)
     binary = build(work, "legacy")
@@ -27,6 +29,18 @@ def generate(directory):
         objects.append(obj)
     exe = work / "dynamic-runner"
     subprocess.run(["cc", "-Wl,--gc-sections", *objects, *flags, "-lm", "-o", exe], check=True)
+    if trace_only:
+        circuit = work / "wire.qca"
+        labelled_copy(fixture / "wire.qca", circuit)
+        subprocess.run([exe, circuit, "energy", "euler"], cwd=work, check=True,
+                       env={**os.environ, "QCA_REFERENCE_TRACE": "1"},
+                       capture_output=True, timeout=60)
+        rows = (work / "QCADesignerE_Diss.trace").read_text().splitlines()
+        if len(rows) != 2400 or any(len(row.split()) != 18 for row in rows):
+            raise RuntimeError("unexpected C dissipation trace shape")
+        output = fixture / "dynamic/wire-cell-2-dissipation.tsv"
+        output.write_text("".join("\t".join(row.split()) + "\n" for row in rows[::73]))
+        return exe
     capture(exe, work, fixture)
     circuit = work / "vector-majority.qca"
     labelled_copy(fixture / "majority.qca", circuit)
@@ -86,5 +100,8 @@ def capture(exe, work, fixture, corrected=False):
                             writer.writerow([cycle, *values])
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--trace-only", action="store_true", help="generate only the selected-cell diagnostic fixture")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
-        generate(directory)
+        generate(directory, args.trace_only)

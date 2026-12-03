@@ -171,6 +171,15 @@ fn native_vectors_bus_edits_and_graph_roundtrip_through_cli() {
         parsed.bus_values(0, 0.5).unwrap(),
         vec![("signals".into(), "00".into())]
     );
+    let lanes = parsed.bus_waveforms(0..2400, 0.5).unwrap();
+    assert_eq!(
+        lanes[0]
+            .segments
+            .iter()
+            .map(|s| (s.samples.clone(), s.value.as_str()))
+            .collect::<Vec<_>>(),
+        [(0..1200, "00"), (1200..2400, "11")]
+    );
     assert!(contents.contains("[BUS_DATA]\n1 0\n"));
     assert_eq!(fs::read_to_string(csv).unwrap().lines().count(), 2401);
 }
@@ -268,4 +277,147 @@ fn cli_truth_verification_reports_real_demux_failure() {
     assert!(String::from_utf8_lossy(&result.stderr)
         .contains("truth row 3, sample 9100: c0004 expected 1"));
     assert!(!output.exists());
+}
+
+#[test]
+fn drawing_and_clock_region_roundtrip_and_print() {
+    let scratch = Scratch::new();
+    let path = |name| scratch.0.join(name).to_string_lossy().into_owned();
+    let label = path("label.qca");
+    let region = path("region.qca");
+    let applied = path("applied.qca");
+    let page = path("print.html");
+    for args in [
+        vec![
+            "edit",
+            "tests/reference/wire.qca",
+            "--op",
+            "add-annotation",
+            "--x",
+            "-10",
+            "--y",
+            "-30",
+            "--width",
+            "70",
+            "--height",
+            "9",
+            "--label",
+            "<Test> & α",
+            "--output",
+            &label,
+        ],
+        vec![
+            "edit",
+            &label,
+            "--op",
+            "add-annotation",
+            "--x",
+            "18",
+            "--y",
+            "-10",
+            "--width",
+            "25",
+            "--height",
+            "20",
+            "--phase",
+            "2",
+            "--output",
+            &region,
+        ],
+        vec![
+            "edit",
+            &region,
+            "--op",
+            "apply-region",
+            "--annotation",
+            "2",
+            "--layer",
+            "1",
+            "--output",
+            &applied,
+        ],
+        vec![
+            "print",
+            &applied,
+            "--landscape",
+            "true",
+            "--monochrome",
+            "true",
+            "--output",
+            &page,
+        ],
+    ] {
+        let output = cli(&args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let design = qcadesigner_rs::legacy::Design::load(applied).unwrap();
+    assert_eq!(design.annotations().len(), 2);
+    assert_eq!(
+        design.cells.iter().map(|c| c.clock).collect::<Vec<_>>(),
+        [0, 2, 2, 0]
+    );
+    let page = fs::read_to_string(page).unwrap();
+    assert!(page.contains("&lt;Test&gt; &amp; α") && page.contains("size:A4 landscape"));
+    assert!(page.contains("Phase 2") && page.contains("<circle"));
+}
+
+#[test]
+fn selected_cell_diagnostics_agree_with_pinned_c() {
+    let scratch = Scratch::new();
+    let path = |name| scratch.0.join(name).to_string_lossy().into_owned();
+    let diagnostic = path("cell.csv");
+    let run = cli(&[
+        "simulate",
+        "tests/reference/wire.qca",
+        "--engine",
+        "energy",
+        "--randomize",
+        "false",
+        "--duration",
+        "2.4e-13",
+        "--clock-period",
+        "4e-14",
+        "--input-period",
+        "4e-14",
+        "--slope-time",
+        "1e-14",
+        "--output",
+        &path("wave.csv"),
+        "--trace-cell",
+        "c0002",
+        "--diagnostic-stride",
+        "73",
+        "--diagnostic-output",
+        &diagnostic,
+    ]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let data = fs::read_to_string(diagnostic).unwrap();
+    let reference = include_str!("reference/dynamic/wire-cell-2-dissipation.tsv");
+    assert_eq!(data.lines().count() - 1, reference.lines().count());
+    for (sample, (rust, c)) in data.lines().skip(1).zip(reference.lines()).enumerate() {
+        let mut rust = rust.split(',');
+        assert_eq!(rust.next(), Some("c0002"));
+        let cols: Vec<f64> = rust.map(|word| word.parse().unwrap()).collect();
+        for (column, (r, c)) in cols.iter().zip(c.split_whitespace()).enumerate() {
+            let c: f64 = c.parse().unwrap();
+            let abs_tol = [
+                1e-25, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1e-12, 1e-33, 1e-33, 1e-18, 1e-18,
+                1e-18, 1e-33, 1e-12, 1e-12, 1e-12, 1e-33,
+            ][column];
+            assert!(
+                (r - c).abs() <= abs_tol + 8e-7 * c.abs(),
+                "sample {sample}, column {column}: Rust {r:e}, C {c:e}"
+            );
+        }
+        assert_eq!(cols.len(), 20);
+        assert!(cols[18].is_finite() && cols[19].is_finite());
+    }
 }

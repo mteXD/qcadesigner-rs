@@ -1,5 +1,5 @@
 use super::*;
-use qcadesigner_rs::coherence::{Clock, Method};
+use qcadesigner_rs::coherence::{Clock, DiagnosticOptions, Method};
 
 fn time_field(ui: &mut egui::Ui, label: &str, value: &mut f64, unit: f64) {
     let mut display = *value / unit;
@@ -19,6 +19,7 @@ fn time_field(ui: &mut egui::Ui, label: &str, value: &mut f64, unit: f64) {
 }
 impl App {
     pub(super) fn dynamic_controls(&mut self, ui: &mut egui::Ui) {
+        let selected = self.selected();
         let d = &mut self.dynamic[self.engine - 1];
         time_field(ui, "Duration (ps)", &mut d.duration, 1e-12);
         time_field(ui, "Time step (fs)", &mut d.dt, 1e-15);
@@ -34,6 +35,29 @@ impl App {
                 ui.selectable_value(&mut d.method, Method::ComponentRk4, "Component RK4");
             });
         if d.energy {
+            ui.horizontal(|ui| {
+                if let Some(id) = selected {
+                    if ui.button(format!("Trace c{id:04}")).clicked() {
+                        d.diagnostic = Some(DiagnosticOptions {
+                            cell: id,
+                            stride: 1,
+                        });
+                    }
+                }
+                if let Some(trace) = d.diagnostic {
+                    ui.label(format!("Tracing c{:04}", trace.cell));
+                    if ui.button("Clear").clicked() {
+                        d.diagnostic = None;
+                    }
+                }
+            });
+            if let Some(trace) = &mut d.diagnostic {
+                ui.horizontal(|ui| {
+                    ui.label("Diagnostic stride (steps)");
+                    ui.add(egui::DragValue::new(&mut trace.stride).range(1..=100_000_000));
+                });
+            }
+
             time_field(ui, "Clock period (ps)", &mut d.period, 1e-12);
             time_field(ui, "Input period (ps)", &mut d.input_period, 1e-12);
             time_field(ui, "Slope time (ps)", &mut d.slope, 1e-12);
@@ -67,32 +91,10 @@ impl App {
         ui.label(format!("Inputs in file order: {}", input_ids.join(", ")));
         ui.horizontal(|ui| {
             if ui.button("Open table…").clicked() {
-                if let Some(path) = rfd::FileDialog::new().pick_file() {
-                    match std::fs::read_to_string(&path)
-                        .map_err(|e| e.to_string())
-                        .and_then(|s| {
-                            VectorTable::parse(&s, input_ids.len())?;
-                            Ok(s)
-                        }) {
-                        Ok(s) => self.vector_text = s,
-                        Err(e) => self.status = e,
-                    }
-                }
+                self.prompt_file(FileAction::OpenVectors);
             }
             if ui.button("Save table…").clicked() {
-                match VectorTable::parse(&self.vector_text, input_ids.len()) {
-                    Ok(_) => {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .set_file_name("inputs.vt")
-                            .save_file()
-                        {
-                            if let Err(e) = std::fs::write(&path, &self.vector_text) {
-                                self.status = e.to_string();
-                            }
-                        }
-                    }
-                    Err(e) => self.status = e,
-                }
+                self.prompt_file(FileAction::SaveVectors);
             }
         });
         ui.label("First bit row enables inputs. Following rows set the vectors.");

@@ -45,6 +45,11 @@ int main(int argc, char **argv) {
         opts.duration = 2.4e-13;
         opts.clock_period = opts.input_period = 4e-14;
         opts.t_slope_ramp = 1e-14;
+        /* Set coordinates only for the targeted dissipation fixture. */
+        if (getenv("QCA_REFERENCE_TRACE")) {
+            opts.diss_trace_cood_x = 20;
+            opts.diss_trace_cood_y = 0;
+        }
         data = run_coherence_energy_simulation(mode, design, &opts, vectors);
     } else {
         coherence_OP opts = coherence_options;

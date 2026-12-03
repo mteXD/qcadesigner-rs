@@ -1,0 +1,235 @@
+use super::*;
+use qcadesigner_rs::print::{self, Options};
+use std::{fs, io::BufWriter, path::Path};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FileAction {
+    Open,
+    SaveAs,
+    Print,
+    Diagnostic,
+    OpenGraph,
+    SaveGraph,
+    OpenVectors,
+    SaveVectors,
+    New,
+    Close,
+}
+impl FileAction {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Open => "Open circuit",
+            Self::SaveAs => "Save circuit as",
+            Self::Print => "Print-ready page",
+            Self::Diagnostic => "Export selected-cell diagnostics",
+            Self::OpenGraph => "Open graph",
+            Self::SaveGraph => "Save graph",
+            Self::OpenVectors => "Open vector table",
+            Self::SaveVectors => "Save vector table",
+            Self::New => "New circuit",
+            Self::Close => "Close application",
+        }
+    }
+    fn file(self) -> bool {
+        !matches!(self, Self::New | Self::Close)
+    }
+    fn writing(self) -> bool {
+        matches!(
+            self,
+            Self::SaveAs | Self::Print | Self::Diagnostic | Self::SaveGraph | Self::SaveVectors
+        )
+    }
+}
+
+pub(super) struct FilePrompt {
+    action: FileAction,
+    path: String,
+    confirmed: bool,
+    error: Option<String>,
+    print: Options,
+}
+impl App {
+    pub(super) fn prompt_file(&mut self, action: FileAction) {
+        let path = match action {
+            FileAction::Open => String::new(),
+            FileAction::SaveAs => "edited.qca".into(),
+            FileAction::Print => "circuit.html".into(),
+            FileAction::Diagnostic => "cell-diagnostic.csv".into(),
+            FileAction::SaveGraph => "waveforms.sim".into(),
+            FileAction::SaveVectors => "inputs.vt".into(),
+            _ => String::new(),
+        };
+        self.file_prompt = Some(FilePrompt {
+            action,
+            path,
+            confirmed: false,
+            error: None,
+            print: Options::default(),
+        });
+    }
+    pub(super) fn file_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut prompt) = self.file_prompt.take() else {
+            return;
+        };
+        let mut finish = false;
+        let response = egui::Modal::new(egui::Id::new("file_action")).show(ctx, |ui| {
+            ui.heading(prompt.action.title());
+            let changing = matches!(
+                prompt.action,
+                FileAction::Open | FileAction::New | FileAction::Close
+            );
+            let discard = changing && self.editor.is_dirty();
+            if prompt.action.file() {
+                ui.label("Path");
+                let entry = ui.text_edit_singleline(&mut prompt.path);
+                self.record("file path", entry.rect);
+                if entry.changed() {
+                    prompt.confirmed = false;
+                    prompt.error = None;
+                }
+                if ui.button("Browse…").clicked() {
+                    let picker = rfd::FileDialog::new();
+                    let chosen = if prompt.action.writing() {
+                        picker.set_file_name(&prompt.path).save_file()
+                    } else {
+                        picker.pick_file()
+                    };
+                    if let Some(path) = chosen {
+                        prompt.path = path.to_string_lossy().into_owned();
+                        prompt.confirmed = false;
+                        prompt.error = None;
+                    }
+                }
+            }
+            if prompt.action == FileAction::Print {
+                ui.checkbox(&mut prompt.print.landscape, "Landscape");
+                ui.checkbox(&mut prompt.print.monochrome, "Monochrome");
+                ui.checkbox(&mut prompt.print.letter, "US Letter");
+            }
+            let path = PathBuf::from(prompt.path.trim());
+            let overwrite = prompt.action.writing() && path.exists();
+            if discard {
+                let check = ui.checkbox(&mut prompt.confirmed, "Discard unsaved circuit changes");
+                self.record("file discard", check.rect);
+            }
+            if overwrite {
+                ui.checkbox(&mut prompt.confirmed, "Replace the existing file");
+            }
+            if let Some(error) = &prompt.error {
+                ui.colored_label(Color32::LIGHT_RED, error);
+            }
+            ui.horizontal(|ui| {
+                let cancel = ui.button("Cancel");
+                self.record("file cancel", cancel.rect);
+                if cancel.clicked() {
+                    finish = true;
+                }
+                let allow = (!discard && !overwrite || prompt.confirmed)
+                    && (!prompt.action.file() || !prompt.path.trim().is_empty());
+                let submit = ui.add_enabled(allow, egui::Button::new(prompt.action.title()));
+                self.record("file submit", submit.rect);
+                if submit.clicked() {
+                    match self.perform_file(prompt.action, &path, prompt.print, prompt.confirmed) {
+                        Ok(()) => {
+                            if prompt.action == FileAction::Close {
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                            finish = true;
+                        }
+                        Err(error) => prompt.error = Some(error),
+                    }
+                }
+            });
+        });
+        if !finish && !response.should_close() {
+            self.file_prompt = Some(prompt);
+        }
+    }
+    fn perform_file(
+        &mut self,
+        action: FileAction,
+        path: &Path,
+        options: Options,
+        overwrite: bool,
+    ) -> Result<(), String> {
+        match action {
+            FileAction::New => self.replace_document(Design::empty(), None),
+            FileAction::Close => self.allow_close = true,
+            FileAction::Open => {
+                let design = Design::load(path)?;
+                Grid::from_design(&design)?;
+                self.replace_document(design, Some(path.to_owned()));
+            }
+            FileAction::SaveAs => {
+                if self.editor.is_dragging() {
+                    return Err("finish or cancel the drag before saving".into());
+                }
+                use std::io::Write;
+                export_file(path, overwrite)?
+                    .write_all(self.editor.design().text().as_bytes())
+                    .map_err(|e| e.to_string())?;
+                self.editor.mark_saved();
+                self.path = Some(path.to_owned());
+                self.status = format!("Saved {}", path.display());
+            }
+            FileAction::Print => {
+                let title = self
+                    .path
+                    .as_deref()
+                    .and_then(Path::file_name)
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("QCA design");
+                let mut bytes = Vec::new();
+                print::write_html(self.editor.design(), title, options, &mut bytes)?;
+                use std::io::Write;
+                export_file(path, overwrite)?
+                    .write_all(&bytes)
+                    .map_err(|e| e.to_string())?;
+                self.status = format!("Exported {}", path.display());
+            }
+            FileAction::Diagnostic => {
+                let trace = self
+                    .result
+                    .as_ref()
+                    .and_then(|s| s.dynamics.as_ref())
+                    .and_then(|info| info.diagnostic.as_ref())
+                    .ok_or("run an energy simulation with a selected-cell trace first")?;
+                trace.write_csv(BufWriter::new(export_file(path, overwrite)?))?;
+                self.status = format!("Exported {}", path.display());
+            }
+            FileAction::OpenGraph => self.load_graph(path)?,
+            FileAction::SaveGraph => {
+                let graph = self.graph.as_ref().ok_or("open a graph before saving")?;
+                graph.write(BufWriter::new(export_file(path, overwrite)?))?;
+                self.status = format!("Saved {}", path.display());
+            }
+            FileAction::OpenVectors | FileAction::SaveVectors => {
+                let width = self.editor.design().io(Function::Input).len();
+                if action == FileAction::OpenVectors {
+                    let contents = fs::read_to_string(path).map_err(|e| e.to_string())?;
+                    VectorTable::parse(&contents, width)?;
+                    self.vector_text = contents;
+                    self.use_vectors = true;
+                } else {
+                    VectorTable::parse(&self.vector_text, width)?;
+                    use std::io::Write;
+                    export_file(path, overwrite)?
+                        .write_all(self.vector_text.as_bytes())
+                        .map_err(|e| e.to_string())?;
+                    self.status = format!("Saved {}", path.display());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn export_file(path: &Path, overwrite: bool) -> Result<fs::File, String> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(!overwrite)
+        .create(overwrite)
+        .truncate(overwrite)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}

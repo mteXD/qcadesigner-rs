@@ -341,3 +341,28 @@ fn imports_pre_v2_cell_and_upgrades_on_save() {
     assert_eq!(copy.cell(1).unwrap().dots[3].y, 24.5);
     assert!(Design::parse(&text.replace("[#QDOT]", "")).is_err());
 }
+
+#[test]
+fn region_edits_are_undoable_and_only_apply_on_command() {
+    use qcadesigner_rs::legacy::{AnnotationKind, Bounds};
+    let design = Design::parse(include_str!("reference/wire.qca")).unwrap();
+    let mut editor = Editor::new(design);
+    let bounds = Bounds {
+        x: 18.,
+        y: -10.,
+        width: 25.,
+        height: 20.,
+    };
+    let id = editor
+        .add_annotation(bounds, AnnotationKind::ClockRegion { phase: 3 })
+        .unwrap();
+    assert_eq!(editor.design().cells[1].clock, 0);
+    assert_eq!(editor.apply_clock_region(id, Some(0)).unwrap(), 2);
+    assert_eq!(editor.design().cells[1].clock, 3);
+    assert!(editor.undo());
+    assert_eq!(editor.design().cells[1].clock, 0);
+    assert_eq!(editor.design().annotations()[0].bounds, bounds);
+    assert!(editor.redo());
+    editor.remove_annotation(id).unwrap();
+    assert_eq!(editor.design().cells[1].clock, 3);
+}

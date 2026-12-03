@@ -130,3 +130,13 @@ cargo run --features gui --bin qca-gui -- --graph wire.sim
 Select an engine from the Simulation panel. To drive native vector rows, expand **Input vectors**, enable **Use vector table**, and open a table or enter its magic header, mask and rows in the editor. CLI users can pass `--vector-table FILE`. The first bit row is the active mask. Inactive inputs become simulated cells for that run. The waveform includes active inputs and outputs. The Graph menu opens saved simulation files and shows the current run with a sample cursor, zoom, and trace visibility. Results can export waveform CSV and, for energy runs, aggregate and per-cell complete-cycle energy in eV. The graph displays bus bits at the cursor with an adjustable polarization threshold. The Edit menu offers selection copy/paste, 45° dot rotation, cell-layer insertion, renaming, reordering and empty-layer deletion, and bus creation/removal. `qca --help` lists scripted edit equivalents with one-based layer numbers. Pre-2.0 QCELL/QDOT files are imported into editable 2.x documents.
 
 The sample axis of a dynamic CSV indexes recorded points. The CLI reports the physical interval between recorded points. The energy CSV uses eV for bath, clock, I/O, and their signed balance. The energy model estimates dissipation under the configured simulation assumptions. See [numerical coverage and limitations](PORTING.md#current-parity).
+
+### Drawing, print and selected-cell diagnostics
+
+Open **Drawing** to add or edit a standalone label or clock rectangle. Enter world bounds in nanometers or pick two corners in the canvas. Use **Apply saved region to cells** to write the phase to cells whose centers fall inside the rectangle. This operation is undoable. The C application keeps the resulting cell phases when resaving the design. Editable clock rectangles use Rust metadata.
+
+**File → Print-ready page** exports a self-contained HTML page. Open it in a browser and choose Print or Save as PDF. The **Graph** window draws bus transitions and uses `?` for bits between the polarization thresholds.
+
+In the energy engine, select a normal or output cell in the canvas, choose **Trace cNNNN**, and run. Export the diagnostic CSV from Results. The CLI equivalents are `qca print CIRCUIT.qca --output PAGE.html`, `qca edit --op add-annotation` and `--op apply-region`, and `qca simulate --engine energy --trace-cell c0002 --diagnostic-output CELL.csv --output WAVE.csv`. Add `--diagnostic-stride N` to record every Nth step. The full command syntax is in `qca --help`.
+
+Design, graph, and vector-table dialogs accept paths directly and also offer Browse where a host picker is available. The app asks before replacing an existing export or discarding unsaved circuit changes.

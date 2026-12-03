@@ -46,6 +46,20 @@ impl App {
                 Vec2::new(c.width as f32, c.height as f32),
             ));
         }
+        if !selected_only {
+            for a in self
+                .editor
+                .design()
+                .annotations()
+                .iter()
+                .filter(|a| a.visible)
+            {
+                bounds = bounds.union(Rect::from_min_size(
+                    Pos2::new(a.bounds.x as f32, a.bounds.y as f32),
+                    Vec2::new(a.bounds.width as f32, a.bounds.height as f32),
+                ));
+            }
+        }
         if bounds.is_finite() && bounds.is_positive() {
             self.camera.center = bounds.center().to_vec2();
             self.camera.zoom = (rect.width() / (bounds.width() + 40.))
@@ -100,7 +114,11 @@ impl App {
         let keyboard = !ui.ctx().wants_keyboard_input();
         let escape = ui.input(|i| i.key_pressed(Key::Escape));
         if escape {
-            if self.editor.is_dragging() {
+            if self.drawing.picking {
+                self.drawing.picking = false;
+                self.drawing.first_corner = None;
+                self.status = "Bounds selection cancelled".into();
+            } else if self.editor.is_dragging() {
                 self.editor.cancel_drag();
                 self.drag_origin = None;
             } else if keyboard {
@@ -189,7 +207,12 @@ impl App {
                     self.previous_primary_empty = Some(empty);
                     // A recognized double-click consumes its second click: never
                     // dispatch Delete/Select/Place as well as quick placement.
-                    if self.job.is_some() {
+                    if self.drawing.picking {
+                        self.previous_primary_empty = None;
+                        if self.job.is_none() {
+                            self.pick_annotation_corner(self.camera.world(r, pos));
+                        }
+                    } else if self.job.is_some() {
                         self.previous_primary_empty = None;
                     } else if double {
                         if quick_add && !self.editor.is_dragging() {
@@ -221,6 +244,7 @@ impl App {
             && keyboard
             && !escape
             && self.job.is_none()
+            && !self.drawing.picking
             && self.action == Action::Select
         {
             if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
@@ -280,6 +304,7 @@ impl App {
                 y += spacing;
             }
         }
+        self.paint_annotations(&p, r, true);
         for c in &self.editor.preview_design().cells {
             if !self.visible(c.layer) {
                 continue;
@@ -305,6 +330,17 @@ impl App {
                 r,
                 self.editor.selection().contains(&c.id),
             );
+        }
+        self.paint_annotations(&p, r, false);
+        if self.drawing.picking {
+            if let (Some((x, y)), Some(pos)) = (self.drawing.first_corner, ptr) {
+                p.rect_stroke(
+                    Rect::from_two_pos(self.camera.screen(r, x, y), pos),
+                    0.,
+                    Stroke::new(1.0_f32, Color32::YELLOW),
+                    egui::StrokeKind::Inside,
+                );
+            }
         }
     }
 }

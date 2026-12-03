@@ -13,8 +13,13 @@ use std::{
     },
     thread,
 };
+#[path = "gui/annotations.rs"]
+mod annotations;
 #[path = "gui/dynamics.rs"]
 mod dynamics;
+#[path = "gui/files.rs"]
+mod files;
+use files::FileAction;
 #[path = "gui/presentation.rs"]
 mod presentation;
 #[cfg(test)]
@@ -59,6 +64,9 @@ impl Action {
     }
 }
 struct App {
+    drawing: annotations::Drawing,
+    file_prompt: Option<files::FilePrompt>,
+    allow_close: bool,
     clip: Option<qcadesigner_rs::legacy::Clipboard>,
     group_name: String,
     graph: Option<qcadesigner_rs::graph::Graph>,
@@ -104,6 +112,9 @@ impl Default for App {
     fn default() -> Self {
         Self {
             clip: None,
+            drawing: Default::default(),
+            file_prompt: None,
+            allow_close: false,
             group_name: String::new(),
             graph: None,
             cursor: 0,
@@ -256,13 +267,17 @@ impl App {
         );
         self.use_vectors = false;
         self.editor = Editor::new(design);
+        self.drawing.selected = None;
+        self.drawing.picking = false;
+        self.drawing.first_corner = None;
         self.path = path;
         self.action = Action::Select;
         self.previous_primary_empty = None;
         self.drag_origin = None;
         self.pan_previous = None;
         self.camera = Camera::default();
-        self.fit = !self.editor.design().cells.is_empty();
+        self.fit = !self.editor.design().cells.is_empty()
+            || !self.editor.design().annotations().is_empty();
         self.status = format!("Loaded {} cells", self.editor.design().cells.len());
     }
     fn load(&mut self, p: PathBuf) {
@@ -271,29 +286,15 @@ impl App {
             Err(e) => self.status = e,
         }
     }
-    fn discard_confirmed(&self) -> bool {
-        !self.editor.is_dirty()
-            || rfd::MessageDialog::new()
-                .set_title("Unsaved changes")
-                .set_description("Discard unsaved changes?")
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show()
-                == rfd::MessageDialogResult::Yes
-    }
     fn new_document(&mut self) {
-        if self.discard_confirmed() {
+        if self.editor.is_dirty() {
+            self.prompt_file(FileAction::New);
+        } else {
             self.replace_document(Design::empty(), None);
         }
     }
     fn open(&mut self) {
-        if self.discard_confirmed() {
-            if let Some(p) = rfd::FileDialog::new()
-                .add_filter("QCA circuit", &["qca"])
-                .pick_file()
-            {
-                self.load(p);
-            }
-        }
+        self.prompt_file(FileAction::Open);
     }
     fn save(&mut self) {
         if let Some(path) = self.path.clone() {
@@ -312,13 +313,7 @@ impl App {
         }
     }
     fn save_as(&mut self) {
-        if let Some(p) = rfd::FileDialog::new()
-            .add_filter("QCA circuit", &["qca"])
-            .set_file_name("edited.qca")
-            .save_file()
-        {
-            self.save_to(p);
-        }
+        self.prompt_file(FileAction::SaveAs);
     }
     fn set_action(&mut self, action: Action) {
         self.editor.set_tool(action.tool());
@@ -459,6 +454,7 @@ impl App {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         self.poll(ctx);
         self.graph_window(ctx);
+        self.drawing_window(ctx);
         let busy = self.job.is_some();
         let menu = egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
@@ -477,6 +473,10 @@ impl App {
                         self.save();
                         ui.close_menu();
                     }
+                    if ui.button("Print-ready page…").clicked() {
+                        self.prompt_file(FileAction::Print);
+                        ui.close_menu();
+                    }
                     if ui.button("Save as…").clicked() {
                         self.save_as();
                         ui.close_menu();
@@ -486,6 +486,9 @@ impl App {
                 ui.menu_button("Edit", |ui| {
                     ui.add_enabled_ui(!busy, |ui| self.edit_menu(ui))
                 });
+                if ui.button("Drawing").clicked() {
+                    self.drawing.open = true;
+                }
                 ui.menu_button("Graph", |ui| self.graph_menu(ui));
                 let view = ui.menu_button("View", |ui| {
                     let zoom = ui.button("Zoom in");
@@ -570,6 +573,7 @@ impl App {
                 }
             });
         self.record("ribbon", ribbon.response.rect);
+        let mut export_diagnostic = false;
         let panel = egui::SidePanel::right("properties")
             .default_width(310.)
             .resizable(true)
@@ -794,6 +798,17 @@ impl App {
                             }
                         }
                         if let Some(info) = &s.dynamics {
+                            if let Some(trace) = &info.diagnostic {
+                                ui.label(format!(
+                                    "c{:04} · {} diagnostic rows",
+                                    trace.cell,
+                                    trace.rows.len()
+                                ));
+                                if ui.button("Export selected-cell trace…").clicked() {
+                                    export_diagnostic = true;
+                                }
+                            }
+
                             ui.label(format!(
                                 "{} integration steps · {:.5} fs per recorded sample",
                                 info.steps,
@@ -879,12 +894,23 @@ impl App {
                 });
             });
         self.record("simulation", panel.response.rect);
+        if export_diagnostic {
+            self.prompt_file(FileAction::Diagnostic);
+        }
         let canvas = egui::CentralPanel::default().show(ctx, |ui| self.viewport(ui));
         ctx.memory_mut(|m| {
             m.data
                 .insert_temp(egui::Id::new("viewport_rect"), canvas.response.rect)
         });
         self.invalidate_stale();
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.editor.is_dirty()
+            && !self.allow_close
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.prompt_file(FileAction::Close);
+        }
+        self.file_dialog(ctx);
     }
 }
 impl Drop for App {
@@ -903,7 +929,9 @@ fn main() -> eframe::Result<()> {
     if let Some(path) = args.next() {
         if path == "--graph" {
             if let Some(path) = args.next() {
-                app.open_graph(PathBuf::from(path));
+                if let Err(e) = app.load_graph(&PathBuf::from(path)) {
+                    app.status = e;
+                }
             } else {
                 app.status = "Missing --graph path".into();
             }

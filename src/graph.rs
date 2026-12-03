@@ -20,6 +20,32 @@ pub struct Graph {
     bus_layout: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BusSegment {
+    pub samples: std::ops::Range<usize>,
+    pub value: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BusWaveform {
+    pub name: String,
+    pub segments: Vec<BusSegment>,
+}
+
+fn bit(p: f64, threshold: f64) -> char {
+    if p >= threshold {
+        '1'
+    } else if p <= -threshold {
+        '0'
+    } else {
+        '?'
+    }
+}
+fn bits_at(traces: &[&Series], sample: usize, threshold: f64) -> String {
+    traces
+        .iter()
+        .map(|t| bit(t.values[sample], threshold))
+        .collect()
+}
 struct Reader<'a> {
     lines: std::iter::Peekable<std::str::Lines<'a>>,
     line: usize,
@@ -199,11 +225,7 @@ impl Graph {
             bus_layout,
         })
     }
-    /// Resolve bus bits against input/output trace order at one recorded sample.
-    pub fn bus_values(&self, sample: usize, threshold: f64) -> Result<Vec<(String, String)>> {
-        if sample >= self.samples || !threshold.is_finite() || threshold <= 0. || threshold > 1. {
-            return Err("invalid bus sample or polarization threshold".into());
-        }
+    fn bus_traces(&self) -> Result<Vec<(String, Vec<&Series>)>> {
         let lines: Vec<_> = self.bus_layout.lines().map(str::to_owned).collect();
         crate::legacy::decode_buses(&lines)?
             .into_iter()
@@ -214,26 +236,70 @@ impl Graph {
                     2
                 };
                 let signals: Vec<_> = self.traces.iter().filter(|t| t.role == role).collect();
-                let bits = bus
-                    .members
-                    .into_iter()
-                    .map(|index| {
-                        let trace = signals.get(index).ok_or_else(|| {
-                            format!("out-of-range bit {index} in bus {}", bus.name)
-                        })?;
-                        let p = trace.values[sample];
-                        Ok(if p >= threshold {
-                            '1'
-                        } else if p <= -threshold {
-                            '0'
-                        } else {
-                            '?'
+                let bits =
+                    bus.members
+                        .into_iter()
+                        .map(|index| {
+                            signals.get(index).copied().ok_or_else(|| {
+                                format!("out-of-range bit {index} in bus {}", bus.name)
+                            })
                         })
-                    })
-                    .collect::<Result<String>>()?;
+                        .collect::<Result<_>>()?;
                 Ok((bus.name, bits))
             })
             .collect()
+    }
+
+    /// Resolve bus bits against input/output trace order at one recorded sample.
+    pub fn bus_values(&self, sample: usize, threshold: f64) -> Result<Vec<(String, String)>> {
+        self.validate_bus_window(sample..sample.saturating_add(1), threshold)?;
+        Ok(self
+            .bus_traces()?
+            .into_iter()
+            .map(|(name, traces)| (name, bits_at(&traces, sample, threshold)))
+            .collect())
+    }
+
+    /// Coalesce equal bus values over half-open sample intervals.
+    pub fn bus_waveforms(
+        &self,
+        range: std::ops::Range<usize>,
+        threshold: f64,
+    ) -> Result<Vec<BusWaveform>> {
+        self.validate_bus_window(range.clone(), threshold)?;
+        self.bus_traces()?
+            .into_iter()
+            .map(|(name, traces)| {
+                let mut segments: Vec<BusSegment> = Vec::new();
+                let mut current = String::with_capacity(traces.len());
+                for s in range.clone() {
+                    current.clear();
+                    current.extend(traces.iter().map(|t| bit(t.values[s], threshold)));
+                    if let Some(last) = segments.last_mut() {
+                        if last.value == current {
+                            last.samples.end = s + 1;
+                            continue;
+                        }
+                    }
+                    segments.push(BusSegment {
+                        samples: s..s + 1,
+                        value: current.clone(),
+                    });
+                }
+                Ok(BusWaveform { name, segments })
+            })
+            .collect()
+    }
+    fn validate_bus_window(&self, range: std::ops::Range<usize>, threshold: f64) -> Result<()> {
+        if range.is_empty()
+            || range.end > self.samples
+            || !threshold.is_finite()
+            || threshold <= 0.
+            || threshold > 1.
+        {
+            return Err("invalid bus sample range or polarization threshold".into());
+        }
+        Ok(())
     }
 
     pub fn write(&self, mut w: impl Write) -> Result<()> {

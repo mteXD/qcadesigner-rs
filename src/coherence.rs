@@ -11,6 +11,9 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+mod diagnostics;
+pub use diagnostics::{DiagnosticOptions, DiagnosticTrace};
+
 const HALF_Q: f64 = 0.801088231e-19;
 const INV_Q: f64 = 6.241509745e18;
 const Q: f64 = 1.602176462e-19;
@@ -48,6 +51,7 @@ pub struct Dynamics {
     pub zero_mode: bool,
     pub clock: Clock,
     pub method: Method,
+    pub diagnostic: Option<DiagnosticOptions>,
 }
 impl Dynamics {
     pub fn new(energy: bool) -> Self {
@@ -63,6 +67,7 @@ impl Dynamics {
             zero_mode: true,
             clock: Clock::Gaussian,
             method: Method::Euler,
+            diagnostic: None,
         }
     }
     fn ticks(&self, t: f64) -> Result<usize> {
@@ -98,6 +103,7 @@ pub struct RunInfo {
     pub cycles: Option<Vec<Energy>>,
     /// Complete cycles by cell, including cells excluded from the circuit total.
     pub cells: Vec<CellEnergy>,
+    pub diagnostic: Option<DiagnosticTrace>,
 }
 #[derive(Debug, Clone)]
 pub struct CellEnergy {
@@ -331,6 +337,14 @@ pub fn simulate(
         }
     }
     let steps = d.ticks(d.duration)?;
+    if d.diagnostic.is_some() && !d.energy {
+        return Err("selected-cell energy tracing requires the energy engine".into());
+    }
+    let mut probe = d
+        .diagnostic
+        .map(|options| diagnostics::Probe::new(design, options, steps))
+        .transpose()?;
+
     let period = if d.energy { d.ticks(d.period)? } else { 4 };
     let input_period = if d.energy {
         d.ticks(d.input_period)?
@@ -543,12 +557,31 @@ pub fn simulate(
             }
             if d.energy {
                 let m = &mut meters[i];
+                let bath = 0.5 * (-2. * g * (ss[0] - next[0]) + f * (ss[2] - next[2]));
                 let delta = Energy {
-                    bath: 0.5 * (-2. * g * (ss[0] - next[0]) + f * (ss[2] - next[2])) * d.dt
-                        / d.relaxation,
+                    bath: bath * d.dt / d.relaxation,
                     clock: -next[0] * (g - m.old_gamma),
                     io: 0.5 * old[2] * (f - m.old_field),
                 };
+                if let Some(probe) = &mut probe {
+                    probe.record(diagnostics::DiagnosticStep {
+                        sample: s,
+                        index: i,
+                        design,
+                        neighbors: &neighbors[i],
+                        polarizations: &p,
+                        before: old,
+                        after: next,
+                        steady: ss,
+                        gamma: g,
+                        field: f,
+                        dt: d.dt,
+                        tau: d.relaxation,
+                        bath,
+                        clock_work: delta.clock,
+                        io_work: delta.io,
+                    });
+                }
                 m.step(
                     gamma[(a.clock + 1) % 4],
                     (c.clock_low + c.clock_high) * 0.5,
@@ -607,6 +640,7 @@ pub fn simulate(
             stride,
             cycles,
             cells,
+            diagnostic: probe.map(|probe| probe.data),
         }),
     })
 }

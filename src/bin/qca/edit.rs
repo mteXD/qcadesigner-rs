@@ -1,5 +1,5 @@
 use super::*;
-use qcadesigner_rs::legacy::{CellEdit, Function, NewCell};
+use qcadesigner_rs::legacy::{AnnotationKind, Bounds, CellEdit, Function, NewCell};
 type Options = BTreeMap<String, String>;
 fn required<T: std::str::FromStr>(m: &Options, k: &str) -> Result<T> {
     req(m, k)?.parse().map_err(|_| format!("invalid --{k}"))
@@ -32,9 +32,37 @@ fn props(m: &Options) -> Result<CellEdit> {
             .transpose()?,
     })
 }
+fn bounds(m: &Options) -> Result<Bounds> {
+    Ok(Bounds {
+        x: required(m, "x")?,
+        y: required(m, "y")?,
+        width: required(m, "width")?,
+        height: required(m, "height")?,
+    })
+}
+fn annotation(m: &Options, existing: Option<&AnnotationKind>) -> Result<AnnotationKind> {
+    match (m.get("label"), m.get("phase"), existing) {
+        (Some(text), None, _) => Ok(AnnotationKind::Label {
+            text: text.clone(),
+            rgb: match existing {
+                Some(AnnotationKind::Label { rgb, .. }) => *rgb,
+                _ => [65535; 3],
+            },
+        }),
+        (None, Some(_), _) => Ok(AnnotationKind::ClockRegion {
+            phase: required(m, "phase")?,
+        }),
+        (None, None, Some(kind)) => Ok(kind.clone()),
+        _ => Err("provide --label for a drawing label or --phase for a clock region".into()),
+    }
+}
 pub(super) fn run(d: &mut Design, m: &Options) -> Result<()> {
     let op = req(m, "op")?;
     let allowed: &[&str] = match op.as_str() {
+        "add-annotation" => &["x", "y", "width", "height", "label", "phase"],
+        "set-annotation" => &["annotation", "x", "y", "width", "height", "label", "phase"],
+        "remove-annotation" => &["annotation"],
+        "apply-region" => &["annotation", "layer"],
         "add" => &["x", "y", "layer", "role", "clock", "label", "polarization"],
         "set" => &[
             "cells",
@@ -60,6 +88,23 @@ pub(super) fn run(d: &mut Design, m: &Options) -> Result<()> {
         }
     }
     match op.as_str() {
+        "add-annotation" => {
+            let id = d.add_annotation(bounds(m)?, annotation(m, None)?)?;
+            eprintln!("Added annotation {id}");
+        }
+        "set-annotation" => {
+            let id = required(m, "annotation")?;
+            let kind = annotation(m, Some(&d.annotation(id)?.kind))?;
+            d.edit_annotation(id, bounds(m)?, kind)?;
+        }
+        "remove-annotation" => d.remove_annotation(required(m, "annotation")?)?,
+        "apply-region" => {
+            let n = d.apply_clock_region(
+                required(m, "annotation")?,
+                m.get("layer").map(|_| layer(m, "layer")).transpose()?,
+            )?;
+            eprintln!("Applied phase to {n} cells");
+        }
         "add" => {
             let mut cell = NewCell::at(layer(m, "layer")?, required(m, "x")?, required(m, "y")?);
             cell.properties = props(m)?;

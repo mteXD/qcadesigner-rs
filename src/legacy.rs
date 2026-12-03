@@ -1,5 +1,7 @@
 //! QCADesigner 2.x text format. Original lines are retained, including unknown objects.
 use crate::Result;
+mod annotations;
+pub use annotations::{Annotation, AnnotationKind, Bounds};
 use std::{fs, path::Path};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +49,7 @@ pub struct Design {
     endings: Vec<String>,
     next_id: usize,
     layer_ranges: Vec<std::ops::Range<usize>>,
+    annotations: Vec<Annotation>,
 }
 
 fn field<'a>(lines: &'a [String], key: &str) -> Option<&'a str> {
@@ -226,6 +229,7 @@ impl Design {
         let mut cells = Vec::new();
         let mut layers = Vec::new();
         let mut layer_ranges = Vec::new();
+        let mut annotations = Vec::new();
         let mut i = begin + 1;
         while i < stop {
             if lines[i].trim() == "[TYPE:QCADLayer]" {
@@ -234,6 +238,7 @@ impl Design {
                     return Err("layer extends beyond design".into());
                 }
                 let block = &lines[i + 1..e];
+                annotations::parse_layer(&lines, i..e + 1, &mut annotations);
                 if field(block, "type") == Some("1") {
                     let layer = layers.len();
                     layer_ranges.push(i..e + 1);
@@ -276,6 +281,7 @@ impl Design {
             newline: if text.contains("\r\n") { "\r\n" } else { "\n" }.into(),
             endings,
             layer_ranges,
+            annotations,
         })
     }
     pub fn cell(&self, id: usize) -> Result<&Cell> {
