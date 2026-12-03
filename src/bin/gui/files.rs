@@ -110,24 +110,48 @@ impl App {
                 self.record("file tile", toggle.rect);
                 if toggle.changed() {
                     prompt.print.tiles = tiled.then_some(print::Tiles {
-                        columns: 2,
-                        rows: 1,
+                        sizing: print::TileSizing::Fit {
+                            columns: 2,
+                            rows: 1,
+                        },
                         center: true,
                         order: print::PageOrder::Across,
                     });
                 }
                 if let Some(tiles) = &mut prompt.print.tiles {
-                    ui.horizontal(|ui| {
-                        ui.label("Columns");
-                        ui.add(
-                            egui::DragValue::new(&mut tiles.columns)
-                                .range(1..=print::MAX_TILED_PAGES),
-                        );
-                        ui.label("Rows");
-                        ui.add(
-                            egui::DragValue::new(&mut tiles.rows).range(1..=print::MAX_TILED_PAGES),
-                        );
-                    });
+                    let mut fixed = matches!(tiles.sizing, print::TileSizing::Fixed { .. });
+                    let mode = ui.checkbox(&mut fixed, "Use fixed scale");
+                    self.record("file fixed scale", mode.rect);
+                    if mode.changed() {
+                        tiles.sizing = if fixed {
+                            print::TileSizing::Fixed { mm_per_nm: 1. }
+                        } else {
+                            print::TileSizing::Fit {
+                                columns: 2,
+                                rows: 1,
+                            }
+                        };
+                    }
+                    match &mut tiles.sizing {
+                        print::TileSizing::Fit { columns, rows } => {
+                            ui.horizontal(|ui| {
+                                ui.label("Columns");
+                                ui.add(
+                                    egui::DragValue::new(columns).range(1..=print::MAX_TILED_PAGES),
+                                );
+                                ui.label("Rows");
+                                ui.add(
+                                    egui::DragValue::new(rows).range(1..=print::MAX_TILED_PAGES),
+                                );
+                            });
+                        }
+                        print::TileSizing::Fixed { mm_per_nm } => {
+                            ui.horizontal(|ui| {
+                                ui.label("Scale (mm on paper per nm in design)");
+                                ui.add(egui::DragValue::new(mm_per_nm).speed(0.01));
+                            });
+                        }
+                    }
                     ui.checkbox(&mut tiles.center, "Center on sheets");
                     ui.horizontal(|ui| {
                         ui.label("Page order");

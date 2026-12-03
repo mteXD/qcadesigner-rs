@@ -184,3 +184,5 @@ Native substrate bounds and snap-grid editing have a verified lossless checkpoin
 Native ruler editing and legacy file round-tripping are verified. See the [ruler checkpoint](PORTING.md#native-ruler-checkpoint). The multipage compositor remains open.
 
 The [tiled print checkpoint](PORTING.md#tiled-print-checkpoint) adds fit-to-grid pages in the GUI and CLI. Fixed-scale sizing, custom margins and per-layer print options remain open.
+
+Fixed-scale page counts and clipping are verified through the GUI, CLI, and PDF conversion. See [fixed-scale pagination](PORTING.md#fixed-scale-pagination). Custom margins and per-layer print settings remain open.

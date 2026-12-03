@@ -23,7 +23,8 @@ qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|rename-lay
 qca graph-csv GRAPH --output traces.csv
 qca inspect CIRCUIT.qca [--annotations true]
 qca print CIRCUIT.qca --output PAGE.html [--landscape true --monochrome true --letter true]
-  --pages COLSxROWS [--page-order across|down --center true|false] tiles at a common scale.
+  --pages COLSxROWS or --scale MM_PER_NM tiles at a common scale.
+  Tiled options: --page-order across|down --center true|false.
 qca edit CIRCUIT --op add-annotation|set-annotation|remove-annotation|apply-region --output NEW.qca
   Add/set: --x NM --y NM --width NM --height NM, plus --label TEXT, --phase 0..3, --grid-spacing NM, or --ruler true.
   Set/remove/apply: --annotation N. Apply supports optional --layer N.
@@ -164,6 +165,7 @@ fn run() -> Result<()> {
                 "monochrome",
                 "letter",
                 "pages",
+                "scale",
                 "page-order",
                 "center",
             ]
@@ -171,22 +173,33 @@ fn run() -> Result<()> {
         }) {
             return Err("unknown print option".into());
         }
-        use qcadesigner_rs::print::{PageOrder, Tiles};
-        if !m.contains_key("pages") && (m.contains_key("page-order") || m.contains_key("center")) {
-            return Err("--page-order and --center require --pages".into());
-        }
-        let tiles = m
-            .get("pages")
-            .map(|pages| {
+        use qcadesigner_rs::print::{PageOrder, TileSizing, Tiles};
+        let sizing = match (m.get("pages"), m.get("scale")) {
+            (Some(_), Some(_)) => return Err("choose either --pages or --scale".into()),
+            (Some(pages), None) => {
                 let (columns, rows) = pages.split_once('x').ok_or("expected --pages COLSxROWS")?;
+                Some(TileSizing::Fit {
+                    columns: columns.parse().map_err(|_| "invalid column count")?,
+                    rows: rows.parse().map_err(|_| "invalid row count")?,
+                })
+            }
+            (None, Some(_)) => Some(TileSizing::Fixed {
+                mm_per_nm: parse(&m, "scale", 1.)?,
+            }),
+            (None, None) => None,
+        };
+        if sizing.is_none() && (m.contains_key("page-order") || m.contains_key("center")) {
+            return Err("--page-order and --center require --pages or --scale".into());
+        }
+        let tiles = sizing
+            .map(|sizing| {
                 let order = match m.get("page-order").map(String::as_str).unwrap_or("across") {
                     "across" => PageOrder::Across,
                     "down" => PageOrder::Down,
                     _ => return Err("expected --page-order across or down".into()),
                 };
                 Ok::<_, String>(Tiles {
-                    columns: columns.parse().map_err(|_| "invalid column count")?,
-                    rows: rows.parse().map_err(|_| "invalid row count")?,
+                    sizing,
                     center: parse(&m, "center", true)?,
                     order,
                 })

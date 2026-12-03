@@ -152,3 +152,5 @@ qca print DESIGN.qca --pages 2x3 --page-order down --center true --output TILE-S
 ```
 
 Omit `--pages` for the single-page default. An explicit grid can contain up to 64 sheets.
+
+For a fixed physical scale, select **Use fixed scale** after enabling tiled printing. The exporter computes the sheet count from the selected paper and scale. For example, `qca print DESIGN.qca --scale 0.5 --output SCALED.html` allocates 0.5 mm on paper per nanometer in the design. Print at 100% and disable the browser's headers and footers to preserve that scale.

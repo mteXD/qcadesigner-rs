@@ -29,31 +29,67 @@ pub enum PageOrder {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub enum TileSizing {
+    Fit { columns: usize, rows: usize },
+    Fixed { mm_per_nm: f64 },
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct Tiles {
-    pub columns: usize,
-    pub rows: usize,
+    pub sizing: TileSizing,
     pub center: bool,
     pub order: PageOrder,
 }
 
 pub const MAX_TILED_PAGES: usize = 64;
 
+fn fixed_page_count(coverage: f64) -> Result<usize> {
+    // The pinned C print dialog exempts rounding noise just above an integer.
+    const CEIL_EXCEPTION_EPSILON: f64 = 1e-10;
+    let floor = coverage.floor();
+    let pages = if coverage - floor <= CEIL_EXCEPTION_EPSILON {
+        floor
+    } else {
+        coverage.ceil()
+    };
+    if !pages.is_finite() || pages > MAX_TILED_PAGES as f64 {
+        return Err(format!(
+            "fixed scale exceeds the {MAX_TILED_PAGES}-sheet limit"
+        ));
+    }
+    Ok(pages.max(1.) as usize)
+}
+
 fn tiled_views(
     bounds: Bounds,
     paper: [f64; 2],
     tiles: Tiles,
 ) -> Result<Vec<(usize, usize, Bounds)>> {
-    let count = tiles
-        .columns
-        .checked_mul(tiles.rows)
+    let (columns, rows, scale) = match tiles.sizing {
+        TileSizing::Fit { columns, rows } => {
+            let scale = (paper[0] * columns as f64 / bounds.width)
+                .min(paper[1] * rows as f64 / bounds.height);
+            (columns, rows, scale)
+        }
+        TileSizing::Fixed { mm_per_nm } => {
+            if !mm_per_nm.is_finite() || mm_per_nm <= 0. {
+                return Err("print scale must be positive and finite (mm per nm)".into());
+            }
+            let counts = [
+                fixed_page_count(bounds.width * mm_per_nm / paper[0])?,
+                fixed_page_count(bounds.height * mm_per_nm / paper[1])?,
+            ];
+            (counts[0], counts[1], mm_per_nm)
+        }
+    };
+    let count = columns
+        .checked_mul(rows)
         .filter(|&n| (1..=MAX_TILED_PAGES).contains(&n))
         .ok_or_else(|| format!("page grid must contain 1–{MAX_TILED_PAGES} sheets"))?;
-    let scale = (paper[0] * tiles.columns as f64 / bounds.width)
-        .min(paper[1] * tiles.rows as f64 / bounds.height);
     let tile_width = paper[0] / scale;
     let tile_height = paper[1] / scale;
-    let excess_x = (tile_width * tiles.columns as f64 - bounds.width).max(0.);
-    let excess_y = (tile_height * tiles.rows as f64 - bounds.height).max(0.);
+    let excess_x = (tile_width * columns as f64 - bounds.width).max(0.);
+    let excess_y = (tile_height * rows as f64 - bounds.height).max(0.);
     let origin_x = if tiles.center {
         bounds.x - excess_x / 2.
     } else {
@@ -67,8 +103,8 @@ fn tiled_views(
     let mut views = Vec::with_capacity(count);
     for index in 0..count {
         let (column, row) = match tiles.order {
-            PageOrder::Across => (index % tiles.columns, index / tiles.columns),
-            PageOrder::Down => (index / tiles.rows, index % tiles.rows),
+            PageOrder::Across => (index % columns, index / columns),
+            PageOrder::Down => (index / rows, index % rows),
         };
         let x = origin_x + tile_width * column as f64;
         let y = origin_y + tile_height * row as f64;
@@ -299,8 +335,10 @@ mod tests {
             height: 100.,
         };
         let tiles = Tiles {
-            columns: 3,
-            rows: 2,
+            sizing: TileSizing::Fit {
+                columns: 3,
+                rows: 2,
+            },
             center: true,
             order: PageOrder::Across,
         };
@@ -314,5 +352,16 @@ mod tests {
         assert_eq!(views[3].2.y, 60.);
         assert_eq!(views[5].2.x, 580.);
         assert_eq!(views[5].2.y, 60.);
+    }
+
+    #[test]
+    fn fixed_scale_uses_ceiling_except_for_boundary_rounding() {
+        assert_eq!(fixed_page_count(3.).unwrap(), 3);
+        assert_eq!(fixed_page_count(3. + 5e-11).unwrap(), 3);
+        assert_eq!(fixed_page_count(3. + 2e-10).unwrap(), 4);
+        assert_eq!(fixed_page_count(0.2).unwrap(), 1);
+        assert_eq!(fixed_page_count(1e-12).unwrap(), 1);
+        assert!(fixed_page_count(f64::INFINITY).is_err());
+        assert!(fixed_page_count(65.).is_err());
     }
 }

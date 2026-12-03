@@ -643,3 +643,74 @@ fn print_tiles_preserve_default_and_split_an_oversized_design_deterministically(
     assert!(!run.status.success());
     assert!(!std::path::Path::new(&invalid).exists());
 }
+
+#[test]
+fn print_fixed_scale_derives_page_count_without_rescaling() {
+    let scratch = Scratch::new();
+    let path = |name: &str| scratch.0.join(name).to_str().unwrap().to_owned();
+    let wire = "tests/reference/wire.qca";
+    let oversized = path("oversized.qca");
+    let run = cli(&[
+        "move", wire, "--cell", "c0004", "--dx", "540", "--dy", "0", "--output", &oversized,
+    ]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    for (design, sheets) in [(wire, 1), (oversized.as_str(), 4)] {
+        let output = path(&format!("fixed-{sheets}.html"));
+        let run = cli(&[
+            "print", design, "--scale", "1", "--center", "false", "--output", &output,
+        ]);
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let html = fs::read_to_string(output).unwrap();
+        assert_eq!(
+            html.matches("<section class=\"print-tile\"").count(),
+            sheets
+        );
+        for column in 0..sheets {
+            let x = -15 + 186 * column as i32;
+            assert!(html.contains(&format!("viewBox=\"{x} -24 186 261\"")));
+        }
+    }
+
+    let centered = path("centered.html");
+    let run = cli(&["print", wire, "--scale", "1", "--output", &centered]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(fs::read_to_string(centered)
+        .unwrap()
+        .contains("viewBox=\"-63 -130.5 186 261\""));
+
+    for scale in ["0", "-1", "NaN", "inf", "200"] {
+        let invalid = path("invalid.html");
+        assert!(
+            !cli(&["print", wire, "--scale", scale, "--output", &invalid])
+                .status
+                .success()
+        );
+        assert!(!std::path::Path::new(&invalid).exists());
+    }
+    let incompatible = path("incompatible.html");
+    let result = cli(&[
+        "print",
+        wire,
+        "--scale",
+        "1",
+        "--pages",
+        "2x1",
+        "--output",
+        &incompatible,
+    ]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("choose either --pages or --scale"));
+}

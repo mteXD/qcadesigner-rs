@@ -816,16 +816,38 @@ fn ruler_axis_aligned_pick_and_update_are_undoable() {
 
 #[test]
 fn print_dialog_exports_two_tiles_when_selected() {
+    let html = print_dialog_export(false);
+    assert_eq!(html.matches("<section class=\"print-tile\"").count(), 2);
+    assert!(html.contains("Page 2/2 · Column 2, row 1"));
+}
+
+#[test]
+fn print_dialog_fixed_scale_paginates_oversized_design() {
+    let html = print_dialog_export(true);
+    assert_eq!(html.matches("<section class=\"print-tile\"").count(), 4);
+    assert!(html.contains("Page 4/4 · Column 4, row 1"));
+    assert!(html.contains("viewBox=\"-72 -130.5 186 261\""));
+}
+
+fn print_dialog_export(fixed: bool) -> String {
     let ctx = egui::Context::default();
     let mut app = App::default();
-    let design = Design::parse(include_str!("../../../tests/reference/wire.qca")).unwrap();
+    let mut design = Design::parse(include_str!("../../../tests/reference/wire.qca")).unwrap();
+    if fixed {
+        design.move_cell(4, 540., 0.).unwrap();
+    }
     app.replace_document(design, None);
     app.prompt_file(FileAction::Print);
     frame(&mut app, &ctx, vec![], false);
     frame(&mut app, &ctx, vec![], false);
     let toggle = app.layout["file tile"].center();
     click(&mut app, &ctx, toggle);
-    let path = std::env::temp_dir().join(format!("qca-gui-tiles-{}.html", std::process::id()));
+    if fixed {
+        let mode = app.layout["file fixed scale"].center();
+        click(&mut app, &ctx, mode);
+    }
+    let path =
+        std::env::temp_dir().join(format!("qca-gui-tiles-{}-{fixed}.html", std::process::id()));
     let entry = app.layout["file path"].center();
     click(&mut app, &ctx, entry);
     frame(
@@ -852,6 +874,5 @@ fn print_dialog_exports_two_tiles_when_selected() {
     let html = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("could not read {}: {e}; {}", path.display(), app.status));
     std::fs::remove_file(path).unwrap();
-    assert_eq!(html.matches("<section class=\"print-tile\"").count(), 2);
-    assert!(html.contains("Page 2/2 · Column 2, row 1"));
+    html
 }

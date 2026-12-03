@@ -84,6 +84,12 @@ Ruler output remains open in the print exporter. The substrate checkpoint has it
 
 The pinned `print.c` fits a design into an N×M sheet grid with one scale, optionally centers it across the assembled sheets, and supports ordering across rows or down columns. Rust now offers those fit-to-grid settings in **File → Print-ready page** and via CLI. Each sheet clips the same vector drawing to its world-coordinate tile. The resulting page labels identify the sheet's position in the assembled drawing.
 
-Rust uses the existing A4 or Letter printable area with its title band, 12 mm margins, and padded drawing bounds. The legacy C compositor computes its bounds from the selected layer objects and prints native PostScript. This checkpoint keeps the established single-page HTML path as the default. Fixed-scale pagination, custom margins, per-layer print selection, and substrate/ruler print output are still open.
+Rust uses the existing A4 or Letter printable area with its title band, 12 mm margins, and padded drawing bounds. The legacy C compositor computes its bounds from the selected layer objects and prints native PostScript. This checkpoint keeps the established single-page HTML path as the default. Custom margins, per-layer print selection, and substrate/ruler print output are still open.
 
 Automated tests cover fit and centering math, normal single-page export, deterministic oversized page boundaries and order, invalid page counts, and GUI export. An end-to-end WeasyPrint 70 check converted the example wire into one A4 page and an oversized wire into two A4 pages. The first oversized sheet contained input A, and the second contained output Y. The opposite labels were absent from each sheet.
+
+### Fixed-scale pagination
+
+Upstream `check_scale()` in `print_properties_dialog.c` divides each scaled extent by the corresponding printable dimension and rounds up. It exempts values within `1e-10` above an integer. Rust follows that count rule, with at least one sheet along each axis, and uses the existing browser-printable area and title band. The user-specified scale in paper millimeters per design nanometer stays constant across pages. Centering and ordering reuse the tiled compositor. The GUI exposes this via **Tile across sheets → Use fixed scale**. The CLI option is `--scale`, exclusive with `--pages`.
+
+Tests cover exact and near-integer boundaries, small designs, an oversized design, invalid values, page-limit errors, centering and GUI export. WeasyPrint converted the normal wire and a wire extended to 630 nm of padded width at `--scale 1` into one and four A4 sheets, respectively. In the oversized output, input A appeared on sheet one and output Y on sheet four.
