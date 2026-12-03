@@ -2,7 +2,7 @@
 name = "qcadesigner-rs"
 version = "0.1.0-alpha.1"
 edition = "2021"
-license = "GPL-3.0-or-later"
+license-file = "LICENSE"
 description = "Experimental native Rust QCA circuit editor and bistable simulator"
 
 [features]
