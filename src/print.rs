@@ -35,7 +35,13 @@ pub fn write_html(
     let annotations: Vec<_> = design
         .annotations()
         .iter()
-        .filter(|a| a.visible && !matches!(a.kind, AnnotationKind::Substrate { .. }))
+        .filter(|a| {
+            a.visible
+                && !matches!(
+                    a.kind,
+                    AnnotationKind::Substrate { .. } | AnnotationKind::Ruler { .. }
+                )
+        })
         .collect();
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];

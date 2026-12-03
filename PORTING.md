@@ -69,3 +69,13 @@ Rust now edits these native records in place. The GUI Drawing panel supports pla
 The editor regression uses the checked-in legacy demux fixture with CRLF and an opaque nested record and asserts all expected bytes. The CLI regression covers creation, editing and deletion. The GUI regression exercises the update control and observes grid changes through undo and redo. A headless `open_project_file` / `create_file` round-trip using the pinned C fork preserved the edited substrate and all inspected cells in upstream `USE_charac_wire.qca`. The full GUI-feature suite and warning-denied Clippy passed.
 
 Remaining drawing-object work includes the persistent Distance tool's `QCADRuler` record. Multi-page printing remains separate.
+
+## Native ruler checkpoint
+
+The upstream Distance tool stores a `QCADRuler` with nested `QCADStretchyObject` and `QCADDesignObject` records. Its serializer writes parent geometry, selection and color. It omits the runtime drag-side orientation, private ruler bounds, and generated tick labels. `QCADRuler.c` is byte-identical between authoritative commit `3bc90302bddacebfff838c74fb91cc56500387ea` and the pinned C build fork.
+
+Rust creates rulers on Drawing layers and edits recognized top-level rulers in their existing layer. Bounds may have zero thickness along one axis. Edits preserve serialized color, opaque nested records, and unchanged lines. The Rust canvas rebuilds ticks on the long axis and uses the top or left side. It shows the measured length in nanometers. The Drawing panel provides bounds picking, update, deletion, undo and redo.
+
+`tests/reference/ruler-c.qca` was emitted by the pinned C `open_project_file` and `create_file` functions after loading a Rust-created horizontal ruler on the wire fixture. A second C round-trip preserved the vertical ruler edited by the Rust CLI and all inspected cells. The editor regression checks exact no-op bytes and scoped geometry edits with CRLF and opaque children. The GUI-feature suite covers an aligned canvas pick and the add/update controls through undo and redo. The C check covered file interoperability. The original GTK ruler display after reopen was not exercised.
+
+Multipage printing, including ruler output, remains open. The substrate checkpoint has its own regression and remains in place.

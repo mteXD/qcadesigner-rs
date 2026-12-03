@@ -514,3 +514,49 @@ fn cli_substrate_add_edit_delete_preserves_cells() {
     assert!(removed.substrate_grids().unwrap().is_empty());
     assert_eq!(removed.cells.len(), 4);
 }
+
+#[test]
+fn cli_edits_native_ruler_fixture() {
+    let scratch = Scratch::new();
+    let path = scratch.0.join("vertical.qca");
+    let output = path.to_str().unwrap();
+    let result = cli(&[
+        "edit",
+        "tests/reference/ruler-c.qca",
+        "--op",
+        "set-annotation",
+        "--annotation",
+        "1",
+        "--x",
+        "75",
+        "--y",
+        "-20",
+        "--width",
+        "0",
+        "--height",
+        "100",
+        "--output",
+        output,
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let design = qcadesigner_rs::legacy::Design::load(path).unwrap();
+    let ruler = design.annotation(1).unwrap();
+    assert!(matches!(
+        ruler.kind,
+        qcadesigner_rs::legacy::AnnotationKind::Ruler { .. }
+    ));
+    assert_eq!(
+        (
+            ruler.bounds.x,
+            ruler.bounds.y,
+            ruler.bounds.width,
+            ruler.bounds.height
+        ),
+        (75., -20., 0., 100.)
+    );
+    assert_eq!(design.cells.len(), 4);
+}

@@ -53,6 +53,7 @@ impl App {
                         for (i, a) in entries.iter().enumerate() {
                             let title = match &a.kind {
                                 AnnotationKind::Label { text, .. } => text.clone(),
+                                AnnotationKind::Ruler { .. } => "Ruler".into(),
                                 AnnotationKind::Substrate { spacing } => {
                                     format!("Substrate · {spacing} nm grid")
                                 }
@@ -108,9 +109,27 @@ impl App {
                             {
                                 draft.kind = AnnotationKind::Substrate { spacing: 20. };
                             }
+                            if ui
+                                .selectable_label(
+                                    matches!(draft.kind, AnnotationKind::Ruler { .. }),
+                                    "Ruler",
+                                )
+                                .clicked()
+                            {
+                                draft.kind = AnnotationKind::Ruler {
+                                    rgb: [0, u16::MAX, u16::MAX],
+                                };
+                            }
                         });
                     }
                     match &mut draft.kind {
+                        AnnotationKind::Ruler { .. } => {
+                            ui.label(format!(
+                                "Length: {} nm",
+                                draft.bounds.width.max(draft.bounds.height)
+                            ));
+                        }
+
                         AnnotationKind::Substrate { spacing } => {
                             ui.horizontal(|ui| {
                                 ui.label("Grid spacing (nm)");
@@ -217,8 +236,14 @@ impl App {
         if let Some((x, y)) = self.drawing.first_corner {
             let width = (x - point.0).abs();
             let height = (y - point.1).abs();
-            if width <= 0. || height <= 0. {
-                self.status = "Choose a corner with a different X and Y".into();
+            let ruler = matches!(self.drawing.kind, AnnotationKind::Ruler { .. });
+            if (width == 0. && height == 0.) || (!ruler && (width == 0. || height == 0.)) {
+                self.status = if ruler {
+                    "Choose another ruler endpoint"
+                } else {
+                    "Choose a corner with a different X and Y"
+                }
+                .into();
                 return;
             }
             self.drawing.bounds = Bounds {
@@ -256,6 +281,10 @@ impl App {
             }
             let selected = self.drawing.open && self.drawing.selected == Some(i + 1);
             match &a.kind {
+                AnnotationKind::Ruler { rgb } if !regions => {
+                    paint_ruler(painter, rect, a.bounds, *rgb, selected)
+                }
+
                 AnnotationKind::Substrate { .. } if regions => {
                     let stroke = if selected {
                         Stroke::new(2.0_f32, Color32::YELLOW)
@@ -304,4 +333,53 @@ impl App {
             }
         }
     }
+}
+
+// Use the long axis for the scale, as the C drag tool does. Since the file has no
+// drag-side flag, draw along the top or left side when reopening.
+fn paint_ruler(painter: &egui::Painter, rect: Rect, bounds: Bounds, rgb: [u16; 3], selected: bool) {
+    let vertical = bounds.height > bounds.width;
+    let (length, pixels, axis, normal) = if vertical {
+        (bounds.height, rect.height(), Vec2::Y, Vec2::X)
+    } else {
+        (bounds.width, rect.width(), Vec2::X, Vec2::Y)
+    };
+    if !pixels.is_finite() || pixels <= 0. {
+        return;
+    }
+    let [r, g, b] = rgb.map(|c| (c >> 8) as u8);
+    let ink = if selected {
+        Color32::YELLOW
+    } else {
+        Color32::from_rgb(r, g, b)
+    };
+    let origin = rect.left_top();
+    let end = origin + axis * pixels;
+    let stroke = Stroke::new(1.0_f32, ink);
+    painter.line_segment([origin, end], stroke);
+    // Target C's ten-pixel minimum. Limit marks on mostly offscreen rulers.
+    let spacing = 10_f64.powf(
+        (length * (10. / f64::from(pixels)).max(0.01))
+            .log10()
+            .ceil(),
+    );
+    if spacing.is_finite() && spacing > 0. {
+        for index in 0..=100 {
+            let mark = f64::from(index) * spacing;
+            if mark >= length {
+                break;
+            }
+            let point = origin + axis * (pixels * (mark / length) as f32);
+            let tick = if index % 10 == 0 { 9. } else { 5. };
+            painter.line_segment([point, point + normal * tick], stroke);
+        }
+    }
+    painter.line_segment([end, end + normal * 9.], stroke);
+    painter.text(
+        end + normal * 10.,
+        egui::Align2::LEFT_TOP,
+        format!("{length} nm"),
+        egui::FontId::proportional(11.),
+        ink,
+    );
 }

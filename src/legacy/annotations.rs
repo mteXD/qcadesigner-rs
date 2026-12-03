@@ -42,6 +42,7 @@ pub enum AnnotationKind {
     Label { text: String, rgb: [u16; 3] },
     ClockRegion { phase: usize },
     Substrate { spacing: f64 },
+    Ruler { rgb: [u16; 3] },
 }
 
 #[derive(Debug, Clone)]
@@ -62,9 +63,6 @@ pub(super) fn parse_layer(
     let layer = &lines[range.start + 1..stop];
     let visible = field(layer, "status") != Some("2");
     let layer_type = field(layer, "type");
-    if !matches!(layer_type, Some("0" | "2" | "3")) {
-        return;
-    }
     let mut i = range.start + 1;
     while i < stop {
         let line = lines[i].trim();
@@ -107,6 +105,17 @@ pub(super) fn parse_layer(
                     output.push(Annotation {
                         bounds,
                         kind: AnnotationKind::Substrate { spacing },
+                        visible,
+                        range: i..last + 1,
+                        layer_start: range.start,
+                    });
+                }
+            }
+            if tag == "QCADRuler" {
+                if let Some((bounds, rgb)) = ruler::parse(&lines[i..=last]) {
+                    output.push(Annotation {
+                        bounds,
+                        kind: AnnotationKind::Ruler { rgb },
                         visible,
                         range: i..last + 1,
                         layer_start: range.start,
@@ -207,7 +216,11 @@ impl Design {
         Ok(())
     }
     pub fn add_annotation(&mut self, bounds: Bounds, kind: AnnotationKind) -> Result<usize> {
-        bounds.validate()?;
+        if matches!(kind, AnnotationKind::Ruler { .. }) {
+            ruler::validate(bounds)?;
+        } else {
+            bounds.validate()?;
+        }
         validate_kind(&kind)?;
         let is_substrate = matches!(kind, AnnotationKind::Substrate { .. });
         let Bounds {
@@ -218,6 +231,7 @@ impl Design {
         } = bounds;
         let (layer_type,name,object)=match kind{
             AnnotationKind::ClockRegion{phase}=>("2","Clocking",region_line(bounds,phase)),
+            AnnotationKind::Ruler{rgb}=>("3","Drawing",ruler::serialize(bounds,rgb)),
             AnnotationKind::Substrate{spacing}=>{
                 substrate::validate_spacing(spacing)?;
                 ("0","Substrate",substrate::serialize(bounds,spacing))
@@ -258,7 +272,11 @@ impl Design {
         bounds: Bounds,
         kind: AnnotationKind,
     ) -> Result<()> {
-        bounds.validate()?;
+        if matches!(kind, AnnotationKind::Ruler { .. }) {
+            ruler::validate(bounds)?;
+        } else {
+            bounds.validate()?;
+        }
         validate_kind(&kind)?;
         let old = self.annotation(id)?;
         let mut candidate = self.clone();
@@ -269,6 +287,13 @@ impl Design {
             height,
         } = bounds;
         match (&old.kind, kind) {
+            (AnnotationKind::Ruler { rgb: original }, AnnotationKind::Ruler { rgb }) => {
+                if *original != rgb {
+                    return Err("ruler color comes from the native record".into());
+                }
+                ruler::update(&mut candidate.lines[old.range.clone()], old.bounds, bounds)?;
+            }
+
             (
                 AnnotationKind::Substrate { spacing: previous },
                 AnnotationKind::Substrate { spacing },

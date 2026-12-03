@@ -1,6 +1,7 @@
 //! QCADesigner 2.x text format. Original lines are retained, including unknown objects.
 use crate::Result;
 mod annotations;
+mod ruler;
 mod substrate;
 pub use annotations::{Annotation, AnnotationKind, Bounds};
 use std::{fs, path::Path};

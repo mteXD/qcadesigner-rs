@@ -766,3 +766,50 @@ fn substrate_edit_updates_snap_grid_through_undo_and_redo() {
     app.redo();
     assert_eq!((app.grid().origin_x, app.grid().spacing), (-5., 10.));
 }
+
+#[test]
+fn ruler_axis_aligned_pick_and_update_are_undoable() {
+    use qcadesigner_rs::legacy::AnnotationKind;
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    app.drawing.kind = AnnotationKind::Ruler {
+        rgb: [0, 65535, 65535],
+    };
+    app.drawing.picking = true;
+    frame(&mut app, &ctx, vec![], false);
+    let center = app.layout["viewport"].center();
+    click(&mut app, &ctx, center + Vec2::new(-40., 30.));
+    click(&mut app, &ctx, center + Vec2::new(40., 30.));
+    let horizontal = app.drawing.bounds;
+    assert_eq!((horizontal.width, horizontal.height), (40., 0.));
+    assert!(!app.drawing.picking);
+    assert!(app.editor.design().cells.is_empty());
+
+    app.drawing.open = true;
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let add = app.layout["update drawing object"].center();
+    click(&mut app, &ctx, add);
+    assert_eq!(
+        app.editor.design().annotation(1).unwrap().bounds,
+        horizontal
+    );
+    app.drawing.bounds.width = 0.;
+    app.drawing.bounds.height = 60.;
+    let update = app.layout["update drawing object"].center();
+    click(&mut app, &ctx, update);
+    assert_eq!(
+        app.editor.design().annotation(1).unwrap().bounds.height,
+        60.
+    );
+    app.undo();
+    assert_eq!(
+        app.editor.design().annotation(1).unwrap().bounds,
+        horizontal
+    );
+    app.redo();
+    assert_eq!(
+        app.editor.design().annotation(1).unwrap().bounds.height,
+        60.
+    );
+}

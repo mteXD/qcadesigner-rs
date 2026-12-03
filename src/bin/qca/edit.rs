@@ -41,6 +41,23 @@ fn bounds(m: &Options) -> Result<Bounds> {
     })
 }
 fn annotation(m: &Options, existing: Option<&AnnotationKind>) -> Result<AnnotationKind> {
+    if m.contains_key("ruler") {
+        if !required::<bool>(m, "ruler")?
+            || ["label", "phase", "grid-spacing"]
+                .iter()
+                .any(|key| m.contains_key(*key))
+        {
+            return Err(
+                "--ruler true selects a ruler and cannot be combined with another object type"
+                    .into(),
+            );
+        }
+        let rgb = match existing {
+            Some(AnnotationKind::Ruler { rgb }) => *rgb,
+            _ => [0, u16::MAX, u16::MAX],
+        };
+        return Ok(AnnotationKind::Ruler { rgb });
+    }
     match (
         m.get("label"),
         m.get("phase"),
@@ -61,7 +78,7 @@ fn annotation(m: &Options, existing: Option<&AnnotationKind>) -> Result<Annotati
             spacing: required(m, "grid-spacing")?,
         }),
         (None, None, None, Some(kind)) => Ok(kind.clone()),
-        _ => Err("provide one of --label, --phase or --grid-spacing".into()),
+        _ => Err("provide one of --label, --phase, --grid-spacing or --ruler true".into()),
     }
 }
 pub(super) fn run(d: &mut Design, m: &Options) -> Result<()> {
@@ -75,6 +92,7 @@ pub(super) fn run(d: &mut Design, m: &Options) -> Result<()> {
             "label",
             "phase",
             "grid-spacing",
+            "ruler",
         ],
         "set-annotation" => &[
             "annotation",
@@ -85,6 +103,7 @@ pub(super) fn run(d: &mut Design, m: &Options) -> Result<()> {
             "label",
             "phase",
             "grid-spacing",
+            "ruler",
         ],
         "remove-annotation" => &["annotation"],
         "apply-region" => &["annotation", "layer"],

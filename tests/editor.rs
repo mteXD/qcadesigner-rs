@@ -405,3 +405,50 @@ fn legacy_substrate_edit_preserves_opaque_bytes_and_invalid_overlap_is_atomic() 
         .is_err());
     assert_eq!(design.text(), expected);
 }
+
+#[test]
+fn native_ruler_roundtrip_preserves_opaque_fields_and_unedited_bytes() {
+    use qcadesigner_rs::legacy::{AnnotationKind, Bounds};
+    let c_file = include_str!("reference/ruler-c.qca");
+    let mut design = Design::parse(c_file).unwrap();
+    assert_eq!(design.text(), c_file);
+    let ruler = design.annotation(1).unwrap();
+    let original = ruler.bounds;
+    let kind = AnnotationKind::Ruler {
+        rgb: [0, 65535, 65535],
+    };
+    assert_eq!(ruler.kind, kind);
+    assert_eq!(
+        original,
+        Bounds {
+            x: -10.,
+            y: 25.,
+            width: 80.,
+            height: 0.
+        }
+    );
+    design.edit_annotation(1, original, kind.clone()).unwrap();
+    assert_eq!(design.text(), c_file);
+
+    let opaque = c_file.replace("[#TYPE:QCADStretchyObject]\n[#TYPE:QCADRuler]",
+        "[#TYPE:QCADStretchyObject]\n[TYPE:FutureRuler]\nbounding_box.xWorld=999\nx=777\n[#TYPE:FutureRuler]\n[#TYPE:QCADRuler]").replace('\n',"\r\n");
+    let mut design = Design::parse(&opaque).unwrap();
+    let moved = Bounds { x: -5., ..original };
+    design.edit_annotation(1, moved, kind.clone()).unwrap();
+    let expected = opaque
+        .replace("x=30.000000\r\ny=25.000000", "x=35\r\ny=25.000000")
+        .replace("bounding_box.xWorld=-10.000000", "bounding_box.xWorld=-5");
+    assert_eq!(design.text(), expected);
+    assert_eq!(
+        Design::parse(&expected)
+            .unwrap()
+            .annotation(1)
+            .unwrap()
+            .bounds,
+        moved
+    );
+    assert!(design
+        .edit_annotation(1, Bounds { width: 0., ..moved }, kind)
+        .is_err());
+    assert_eq!(design.text(), expected);
+}
