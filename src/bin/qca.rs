@@ -1,6 +1,7 @@
 use qcadesigner_rs::{
+    coherence::{self, Clock, Dynamics, Method},
     experiment::{Sweep, TruthTable, Verification},
-    legacy::Design,
+    legacy::{Design, VectorTable},
     sim::{self, Config, Inputs},
     Result,
 };
@@ -19,7 +20,10 @@ Simulation options: --samples, --tolerance, --radius-of-effect, --epsilon-r, --c
   --legacy-convergence true|false.
 Experiments: one selected cell at a time, circular Cartesian grid, --max-cases (default 1000),
   --threshold (default 0.5). Explicit --cycles and --phase are mandatory; validate them for your circuit.
-Only the bistable engine is implemented. See README for scientific limitations."#;
+simulate --engine bistable|coherence|energy; --vector-table FILE loads a native input mask and vectors.
+Coherence/energy: --duration SEC --time-step SEC --temperature K --relaxation SEC --method euler|rk4.
+Energy: --energy-output FILE --clock-period SEC --input-period SEC --slope-time SEC
+  --clock-type gaussian|cosine|ramp --zero-mode true|false. Energy CSV reports complete cycles in eV."#;
 fn opt(args: &[String]) -> Result<BTreeMap<String, String>> {
     let mut m = BTreeMap::new();
     for a in args.chunks(2) {
@@ -77,6 +81,14 @@ fn run() -> Result<()> {
     }
     let mut d = Design::load(&a[1])?;
     let m = opt(&a[2..])?;
+    let engine = m.get("engine").map(String::as_str).unwrap_or("bistable");
+    let dynamic = matches!(engine, "coherence" | "energy");
+    if !dynamic && engine != "bistable" {
+        return Err(format!("unknown engine {engine}"));
+    }
+    if dynamic && a[0] != "simulate" {
+        return Err("dynamic engines currently require the simulate command".into());
+    }
     let mut allowed = vec![];
     if matches!(a[0].as_str(), "simulate" | "experiment") {
         allowed.extend([
@@ -102,7 +114,38 @@ fn run() -> Result<()> {
     match a[0].as_str() {
         "inspect" => {}
         "move" => allowed.extend(["cell", "dx", "dy", "output"]),
-        "simulate" => {}
+        "simulate" => {
+            allowed.push("vector-table");
+            if dynamic {
+                allowed.retain(|k| {
+                    ![
+                        "samples",
+                        "tolerance",
+                        "max-iterations",
+                        "legacy-convergence",
+                    ]
+                    .contains(k)
+                });
+                allowed.extend([
+                    "duration",
+                    "time-step",
+                    "temperature",
+                    "relaxation",
+                    "method",
+                ]);
+            }
+            if engine == "energy" {
+                allowed.retain(|k| *k != "amplitude" && *k != "cycles");
+                allowed.extend([
+                    "energy-output",
+                    "clock-period",
+                    "input-period",
+                    "slope-time",
+                    "clock-type",
+                    "zero-mode",
+                ]);
+            }
+        }
         "experiment" => {
             allowed.extend(["cells", "radius", "step", "phase", "threshold", "max-cases"])
         }
@@ -113,9 +156,7 @@ fn run() -> Result<()> {
             return Err(format!("unknown option --{k}"));
         }
     }
-    if m.get("engine").is_some_and(|e| e != "bistable") {
-        return Err("only bistable is implemented".into());
-    }
+
     match a[0].as_str() {
         "inspect" => {
             println!("ID\tlayer\tx_nm\ty_nm\tclock\tfunction\tlabel");
@@ -150,8 +191,22 @@ fn run() -> Result<()> {
                 .map_err(|e| e.to_string())?;
         }
         "simulate" => {
-            let c = config(&m)?;
-            let inputs = if let Some(p) = m.get("truth-table") {
+            let mut c = config(&m)?;
+            if dynamic && !m.contains_key("radius-of-effect") {
+                c.radius = 80.;
+            }
+            if m.contains_key("truth-table") && m.contains_key("vector-table") {
+                return Err("choose one input table".into());
+            }
+            let inputs = if let Some(path) = m.get("vector-table") {
+                let table = VectorTable::parse(
+                    &fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?,
+                    d.io(qcadesigner_rs::legacy::Function::Input).len(),
+                )?;
+                let (copy, inputs) = table.prepare(&d, parse(&m, "cycles", 1)?)?;
+                d = copy;
+                inputs
+            } else if let Some(p) = m.get("truth-table") {
                 let t = TruthTable::parse(&d, &fs::read_to_string(p).map_err(|e| e.to_string())?)?;
                 Inputs::Vectors {
                     rows: t.inputs,
@@ -160,7 +215,35 @@ fn run() -> Result<()> {
             } else {
                 Inputs::Exhaustive
             };
-            let s = sim::simulate(&d, &c, &inputs, None, |_| {})?;
+            let s = if dynamic {
+                let mut opt = Dynamics::new(engine == "energy");
+                opt.dt = parse(&m, "time-step", opt.dt)?;
+                opt.duration = parse(&m, "duration", opt.duration)?;
+                opt.temperature = parse(&m, "temperature", opt.temperature)?;
+                opt.relaxation = parse(&m, "relaxation", opt.relaxation)?;
+                opt.period = parse(&m, "clock-period", opt.period)?;
+                opt.input_period = parse(&m, "input-period", opt.input_period)?;
+                opt.slope = parse(&m, "slope-time", opt.slope)?;
+                opt.zero_mode = parse(&m, "zero-mode", opt.zero_mode)?;
+                opt.clock = match m
+                    .get("clock-type")
+                    .map(String::as_str)
+                    .unwrap_or("gaussian")
+                {
+                    "gaussian" => Clock::Gaussian,
+                    "cosine" => Clock::Cosine,
+                    "ramp" => Clock::Ramp,
+                    v => return Err(format!("invalid clock type {v}")),
+                };
+                opt.method = match m.get("method").map(String::as_str).unwrap_or("euler") {
+                    "euler" => Method::Euler,
+                    "rk4" => Method::ComponentRk4,
+                    v => return Err(format!("invalid integration method {v}")),
+                };
+                coherence::simulate(&d, &c, &opt, &inputs, None, |_| {})?
+            } else {
+                sim::simulate(&d, &c, &inputs, None, |_| {})?
+            };
             let path = req(&m, "output")?;
             s.write_csv(BufWriter::new(
                 fs::OpenOptions::new()
@@ -169,7 +252,31 @@ fn run() -> Result<()> {
                     .open(path)
                     .map_err(|e| e.to_string())?,
             ))?;
-            eprintln!("{} samples; {} unconverged", s.samples, s.unconverged);
+            if let Some(info) = &s.dynamics {
+                eprintln!(
+                    "{} integration steps, {} samples, {} seconds per sample",
+                    info.steps,
+                    s.samples,
+                    info.dt * info.stride as f64
+                );
+                if let Some(path) = m.get("energy-output") {
+                    let f = fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(path)
+                        .map_err(|e| format!("energy output {path}: {e}"))?;
+                    info.write_energy(BufWriter::new(f))?;
+                }
+                if let Some(cycles) = &info.cycles {
+                    eprintln!(
+                        "{} complete energy cycles, bath sum {:.12e} J",
+                        cycles.len(),
+                        cycles.iter().map(|e| e.bath).sum::<f64>()
+                    );
+                }
+            } else {
+                eprintln!("{} samples; {} unconverged", s.samples, s.unconverged);
+            }
         }
         "experiment" => {
             let c = config(&m)?;

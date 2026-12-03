@@ -16,3 +16,9 @@ The Rust baseline is mteXD/qcadesigner-rs master at `9c738029b9cba82fb3b93f2b01e
 | Legacy vectors/buses | vector_table.c, design.c | ID-based explicit CSV at baseline. No native vector-table or exhaustive bus support |
 
 Independent truth checks are necessary even for exact C agreement. The checked-in historical demux rejects row D=1, S=0 at the documented hold phase. Keep the failing functional case and the passing waveform regression separately.
+
+## Dynamic engine fixtures
+
+Run `git submodule update --init`, then `python3 tools/dynamic-reference/generate.py` and `cargo test --test dynamics`. The generator builds the original engines using the checked-in submodule. Each generated copy guards the unconditional initial shuffle when randomization is disabled. Labels in a temporary wire copy identify cell IDs. The energy adapter reads only populated I/O traces because C allocates extra, empty output slots. Each run starts a fresh process. The source engines in the submodule match the authoritative revision byte-for-byte.
+
+The single-layer, four-cell wire uses 2400 steps at 0.1 fs, 1 K, 1 fs relaxation, 80 nm radius and default clock rails. Energy fixtures use a Gaussian 40 fs clock and input period with a 10 fs slope; these accelerated timings exercise the integrator. Tests compare every input/output/clock sample for Euler and upstream's component-wise RK method. They separately compare per-cycle bath, clock and balance at the five significant digits printed by C. The signed energy balance is a numerical diagnostic. The fixtures establish bounded implementation agreement; they do not establish device accuracy.

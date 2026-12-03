@@ -88,6 +88,7 @@ pub struct Trace {
 }
 #[derive(Debug, Clone)]
 pub struct Simulation {
+    pub dynamics: Option<crate::coherence::RunInfo>,
     pub traces: Vec<Trace>,
     pub clocks: [Vec<f64>; 4],
     pub unconverged: usize,
@@ -154,7 +155,7 @@ fn kink(a: &Cell, b: &Cell, z: f64, eps: f64) -> Result<f64> {
     }
     Ok(energy)
 }
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 impl Rng {
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
@@ -164,7 +165,7 @@ impl Rng {
         z ^ (z >> 31)
     }
 }
-fn shuffle(order: &mut [Vec<usize>], rng: &mut Rng) {
+pub(crate) fn shuffle(order: &mut [Vec<usize>], rng: &mut Rng) {
     for layer in order {
         let n = layer.len();
         for _ in 0..n {
@@ -191,9 +192,10 @@ pub fn simulate(
     if outs.is_empty() {
         return Err("circuit has no outputs".into());
     }
-    if matches!(inputs, Inputs::Exhaustive) && d.has_buses {
-        return Err("exhaustive bus ordering is not implemented; use explicit vectors".into());
-    }
+    let driven_order = match inputs {
+        Inputs::Exhaustive => d.exhaustive_order(Function::Input)?,
+        Inputs::Vectors { .. } => ins.clone(),
+    };
     let cycles = match inputs {
         Inputs::Exhaustive => {
             if ins.len() > 20 {
@@ -291,7 +293,7 @@ pub fn simulate(
         for k in 0..4 {
             clocks[k].push(clock[k]);
         }
-        for (bit, &i) in ins.iter().enumerate() {
+        for (bit, &i) in driven_order.iter().enumerate() {
             p[i] = if match inputs {
                 Inputs::Exhaustive => {
                     -(((1usize << bit) as f64 * j as f64 * 12.56637061 / c.samples as f64).sin())
@@ -353,6 +355,7 @@ pub fn simulate(
     }
     progress(1.);
     Ok(Simulation {
+        dynamics: None,
         traces,
         clocks,
         unconverged,

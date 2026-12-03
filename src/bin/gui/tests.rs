@@ -226,6 +226,7 @@ fn snapped_properties_overlap_history_save_and_new_document() {
 
 fn completed_job(app: &mut App) -> Arc<AtomicBool> {
     let simulation = Simulation {
+        dynamics: None,
         samples: 4,
         traces: vec![],
         clocks: std::array::from_fn(|_| vec![0.; 4]),

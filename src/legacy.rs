@@ -29,6 +29,7 @@ pub struct Cell {
     pub label: String,
     pub dots: [Dot; 4],
     pub mode: String,
+    pub ignore_energy: bool,
     range: std::ops::Range<usize>,
 }
 #[derive(Debug, Clone)]
@@ -185,6 +186,7 @@ fn parse_cell(
         dots: dots
             .try_into()
             .map_err(|_| "expected four serialized dots")?,
+        ignore_energy: field(body, "cell_options.ignore_energy") == Some("TRUE"),
         mode: field(body, "cell_options.mode").unwrap_or("").to_owned(),
         range: start..stop + 1,
     })
@@ -665,5 +667,169 @@ impl Design {
             }
         }
         Ok(grids)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bus {
+    pub name: String,
+    pub function: Function,
+    /// Session cell IDs in the order serialized by BUS_DATA.
+    pub members: Vec<usize>,
+}
+impl Design {
+    pub fn buses(&self) -> Result<Vec<Bus>> {
+        let mut result = Vec::new();
+        let mut used = std::collections::HashSet::new();
+        for (i, line) in self.lines.iter().enumerate() {
+            if line.trim() != "[TYPE:BUS]" {
+                continue;
+            }
+            let body = &self.lines[i + 1..end(&self.lines, i, "BUS")?];
+            let name = field(body, "pszName").unwrap_or("").to_owned();
+            let function = match field(body, "bus_function") {
+                Some("1") => Function::Input,
+                Some("2") => Function::Output,
+                _ => return Err(format!("invalid bus function at line {}", i + 1)),
+            };
+            let list = self.io(function);
+            let start = body
+                .iter()
+                .position(|l| l.trim() == "[BUS_DATA]")
+                .ok_or("missing BUS_DATA")?
+                + 1;
+            let stop = body[start..]
+                .iter()
+                .position(|l| l.trim() == "[#BUS_DATA]")
+                .ok_or("unclosed BUS_DATA")?
+                + start;
+            let mut members = Vec::new();
+            for word in body[start..stop].iter().flat_map(|l| l.split_whitespace()) {
+                let index: usize = word
+                    .parse()
+                    .map_err(|_| format!("invalid bus index {word}"))?;
+                let cell = self.cells[*list
+                    .get(index)
+                    .ok_or_else(|| format!("out-of-range index {index} in bus {name}"))?]
+                .id;
+                if !used.insert(cell) {
+                    return Err(format!("duplicate bus member c{cell:04}"));
+                }
+                members.push(cell);
+            }
+            if members.is_empty() {
+                return Err(format!("empty bus {name}"));
+            }
+            result.push(Bus {
+                name,
+                function,
+                members,
+            });
+        }
+        Ok(result)
+    }
+    pub fn exhaustive_order(&self, role: Function) -> Result<Vec<usize>> {
+        let master = self.io(role);
+        if !self.has_buses {
+            return Ok(master);
+        }
+        let indices: std::collections::HashMap<_, _> =
+            master.iter().map(|&i| (self.cells[i].id, i)).collect();
+        let mut order = Vec::new();
+        let mut used = std::collections::HashSet::new();
+        for bus in self.buses()?.into_iter().filter(|b| b.function == role) {
+            for id in bus.members {
+                order.push(indices[&id]);
+                used.insert(id);
+            }
+        }
+        order.extend(
+            master
+                .into_iter()
+                .filter(|&i| !used.contains(&self.cells[i].id)),
+        );
+        Ok(order)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VectorTable {
+    pub active: Vec<bool>,
+    pub rows: Vec<Vec<bool>>,
+}
+impl VectorTable {
+    pub fn parse(text: &str, width: usize) -> Result<Self> {
+        let mut lines = text
+            .lines()
+            .enumerate()
+            .map(|(i, l)| (i + 1, l.split('#').next().unwrap_or("").trim()))
+            .filter(|(_, l)| !l.is_empty());
+        if lines.next().map(|(_, l)| l) != Some("%%VECTOR TABLE%%") {
+            return Err("missing %%VECTOR TABLE%% header".into());
+        }
+        let mut data = Vec::new();
+        for (i, l) in lines {
+            let bits: Vec<bool> = l
+                .chars()
+                .filter(|c| !c.is_ascii_whitespace())
+                .map(|c| match c {
+                    '0' => Ok(false),
+                    '1' => Ok(true),
+                    _ => Err(format!("invalid bit on vector line {i}")),
+                })
+                .collect::<Result<_>>()?;
+            if bits.len() != width {
+                return Err(format!(
+                    "vector line {i}: expected {width} inputs, got {}",
+                    bits.len()
+                ));
+            }
+            data.push(bits);
+        }
+        if data.len() < 2 {
+            return Err("vector table needs an active mask and at least one row".into());
+        }
+        Ok(Self {
+            active: data.remove(0),
+            rows: data,
+        })
+    }
+    /// Use a simulation-only copy: upstream temporarily treats inactive inputs as normal cells.
+    pub fn prepare(
+        &self,
+        design: &Design,
+        cycles_per_row: usize,
+    ) -> Result<(Design, crate::sim::Inputs)> {
+        let inputs = design.io(Function::Input);
+        if self.active.len() != inputs.len()
+            || self.rows.is_empty()
+            || self.rows.iter().any(|r| r.len() != inputs.len())
+            || cycles_per_row == 0
+        {
+            return Err("vector table dimensions or cycles do not match design".into());
+        }
+        let mut copy = design.clone();
+        for (&i, &active) in inputs.iter().zip(&self.active) {
+            if !active {
+                copy.cells[i].function = Function::Normal;
+            }
+        }
+        let rows = self
+            .rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .zip(&self.active)
+                    .filter_map(|(&bit, &active)| active.then_some(bit))
+                    .collect()
+            })
+            .collect();
+        Ok((
+            copy,
+            crate::sim::Inputs::Vectors {
+                rows,
+                cycles_per_row,
+            },
+        ))
     }
 }

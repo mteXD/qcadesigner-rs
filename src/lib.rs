@@ -1,5 +1,6 @@
 //! Experimental QCADesigner-E migration. See README for numerical limitations.
 #![forbid(unsafe_code)]
+pub mod coherence;
 pub mod editor;
 pub mod experiment;
 pub mod legacy;
