@@ -199,6 +199,43 @@ impl Graph {
             bus_layout,
         })
     }
+    /// Resolve bus bits against input/output trace order at one recorded sample.
+    pub fn bus_values(&self, sample: usize, threshold: f64) -> Result<Vec<(String, String)>> {
+        if sample >= self.samples || !threshold.is_finite() || threshold <= 0. || threshold > 1. {
+            return Err("invalid bus sample or polarization threshold".into());
+        }
+        let lines: Vec<_> = self.bus_layout.lines().map(str::to_owned).collect();
+        crate::legacy::decode_buses(&lines)?
+            .into_iter()
+            .map(|bus| {
+                let role = if bus.function == Function::Input {
+                    1
+                } else {
+                    2
+                };
+                let signals: Vec<_> = self.traces.iter().filter(|t| t.role == role).collect();
+                let bits = bus
+                    .members
+                    .into_iter()
+                    .map(|index| {
+                        let trace = signals.get(index).ok_or_else(|| {
+                            format!("out-of-range bit {index} in bus {}", bus.name)
+                        })?;
+                        let p = trace.values[sample];
+                        Ok(if p >= threshold {
+                            '1'
+                        } else if p <= -threshold {
+                            '0'
+                        } else {
+                            '?'
+                        })
+                    })
+                    .collect::<Result<String>>()?;
+                Ok((bus.name, bits))
+            })
+            .collect()
+    }
+
     pub fn write(&self, mut w: impl Write) -> Result<()> {
         let run = || -> std::io::Result<()> {
             writeln!(

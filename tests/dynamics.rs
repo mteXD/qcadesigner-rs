@@ -144,6 +144,11 @@ fn independent_combinational_truth_at_hold() {
         assert!(verify.verify(&bistable,&truth).unwrap(),"{name} bistable");
         let coherent=coherence::simulate(&design,&c,&Dynamics::new(false),&inputs,None,|_|{}).unwrap();
         assert!(verify.verify(&coherent,&truth).unwrap(),"{name} coherence");
+
+        let energy=Dynamics {duration:4e-12*4.*truth.inputs.len() as f64,..Dynamics::new(true)};
+        let driven=coherence::simulate(&design,&c,&energy,&inputs,None,|_|{}).unwrap();
+        let energy_hold=Verification{phase:0.75,threshold:0.4,..verify};
+        assert!(energy_hold.verify(&driven,&truth).unwrap(),"{name} energy");
     }
 }
 

@@ -39,6 +39,17 @@ impl App {
             self.command_result(res);
             ui.close_menu();
         }
+        if let Some(id) = self.selected() {
+            let mut ignored = self.editor.design().cell(id).is_ok_and(|c| c.ignore_energy);
+            if ui
+                .checkbox(&mut ignored, "Exclude selected cells from energy total")
+                .changed()
+            {
+                let result = self.editor.set_ignore_energy(ignored);
+                self.command_result(result);
+                ui.close_menu();
+            }
+        }
         ui.separator();
         ui.label("Layer or bus name");
         ui.text_edit_singleline(&mut self.group_name);
@@ -52,6 +63,21 @@ impl App {
             }
             ui.close_menu();
         }
+        ui.horizontal(|ui| {
+            if ui.button("Rename layer").clicked() {
+                let result = self.editor.rename_layer(self.layer, &self.group_name);
+                self.command_result(result);
+                ui.close_menu();
+            }
+            if ui.button("Remove empty layer").clicked() {
+                let result = self.editor.remove_empty_layer(self.layer);
+                if result.is_ok() {
+                    self.sync_layers();
+                }
+                self.command_result(result);
+                ui.close_menu();
+            }
+        });
         ui.horizontal(|ui| {
             for (name, to) in [
                 ("Move layer up", self.layer.checked_sub(1)),
@@ -178,6 +204,21 @@ impl App {
                 });
                 ui.add(egui::Slider::new(&mut self.cursor, 0..=g.samples - 1).text("Cursor"));
                 ui.add(egui::Slider::new(&mut self.graph_zoom, 1..=64).text("Zoom"));
+                match g.bus_values(self.cursor, self.bus_threshold) {
+                    Ok(buses) if !buses.is_empty() => {
+                        ui.add(
+                            egui::Slider::new(&mut self.bus_threshold, 0.01..=1.)
+                                .text("Bus threshold"),
+                        );
+                        for (name, value) in buses {
+                            ui.label(format!("{name}  {value}"));
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        ui.label(e);
+                    }
+                }
                 let length = g.samples.div_ceil(self.graph_zoom).max(2).min(g.samples);
                 let start = self
                     .cursor

@@ -36,12 +36,21 @@ pub(super) fn run(d: &mut Design, m: &Options) -> Result<()> {
     let op = req(m, "op")?;
     let allowed: &[&str] = match op.as_str() {
         "add" => &["x", "y", "layer", "role", "clock", "label", "polarization"],
-        "set" => &["cells", "role", "clock", "label", "polarization"],
+        "set" => &[
+            "cells",
+            "role",
+            "clock",
+            "label",
+            "polarization",
+            "ignore-energy",
+        ],
         "delete" => &["cells"],
         "rotate" => &["cells", "degrees"],
         "copy" => &["cells", "dx", "dy", "layer"],
         "add-layer" | "remove-bus" => &["name"],
         "move-layer" => &["layer", "to"],
+        "rename-layer" => &["layer", "name"],
+        "remove-empty-layer" => &["layer"],
         "add-bus" => &["name", "cells"],
         _ => return Err(format!("unknown edit operation {op}")),
     };
@@ -57,7 +66,7 @@ pub(super) fn run(d: &mut Design, m: &Options) -> Result<()> {
             d.add_cell(cell)?;
         }
         "set" => {
-            if !["role", "clock", "label", "polarization"]
+            if !["role", "clock", "label", "polarization", "ignore-energy"]
                 .iter()
                 .any(|k| m.contains_key(*k))
             {
@@ -65,6 +74,9 @@ pub(super) fn run(d: &mut Design, m: &Options) -> Result<()> {
             }
             for i in ids(m)? {
                 d.edit_cell(i, props(m)?)?;
+                if m.contains_key("ignore-energy") {
+                    d.set_ignore_energy(i, required(m, "ignore-energy")?)?;
+                }
             }
         }
         "delete" => d.delete_cells(&ids(m)?)?,
@@ -82,6 +94,8 @@ pub(super) fn run(d: &mut Design, m: &Options) -> Result<()> {
             d.add_layer(&req(m, "name")?)?;
         }
         "move-layer" => d.move_layer(layer(m, "layer")?, layer(m, "to")?)?,
+        "rename-layer" => d.rename_layer(layer(m, "layer")?, &req(m, "name")?)?,
+        "remove-empty-layer" => d.remove_empty_layer(layer(m, "layer")?)?,
         "add-bus" => d.define_bus(&req(m, "name")?, &ids(m)?)?,
         "remove-bus" => d.remove_bus(&req(m, "name")?)?,
         _ => unreachable!(),

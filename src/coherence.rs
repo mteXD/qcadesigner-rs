@@ -96,8 +96,40 @@ pub struct RunInfo {
     pub stride: usize,
     /// Per-cycle totals in joules. First retained upstream cycle index is 2.
     pub cycles: Option<Vec<Energy>>,
+    /// Complete cycles by cell, including cells excluded from the circuit total.
+    pub cells: Vec<CellEnergy>,
+}
+#[derive(Debug, Clone)]
+pub struct CellEnergy {
+    pub id: usize,
+    pub included: bool,
+    pub cycles: Vec<Energy>,
 }
 impl RunInfo {
+    pub fn write_cell_energy(&self, mut w: impl Write) -> Result<()> {
+        self.cycles.as_ref().ok_or("energy engine required")?;
+        let mut write = || -> std::io::Result<()> {
+            writeln!(w, "cell,cycle,included,bath_eV,clock_eV,io_eV,balance_eV")?;
+            for cell in &self.cells {
+                for (i, energy) in cell.cycles.iter().enumerate() {
+                    writeln!(
+                        w,
+                        "c{:04},{},{},{:.12e},{:.12e},{:.12e},{:.12e}",
+                        cell.id,
+                        i + 2,
+                        cell.included,
+                        energy.bath / Q,
+                        energy.clock / Q,
+                        energy.io / Q,
+                        energy.balance() / Q
+                    )?;
+                }
+            }
+            w.flush()
+        };
+        write().map_err(|e| e.to_string())
+    }
+
     pub fn write_energy(&self, mut w: impl Write) -> Result<()> {
         let cycles = self.cycles.as_ref().ok_or("energy engine required")?;
         writeln!(w, "cycle,bath_eV,clock_eV,io_eV,balance_eV").map_err(|e| e.to_string())?;
@@ -509,7 +541,7 @@ pub fn simulate(
                     a.identifier()
                 ));
             }
-            if d.energy && !a.ignore_energy {
+            if d.energy {
                 let m = &mut meters[i];
                 let delta = Energy {
                     bath: 0.5 * (-2. * g * (ss[0] - next[0]) + f * (ss[2] - next[2])) * d.dt
@@ -538,14 +570,28 @@ pub fn simulate(
             }
         }
     }
+    let mut cells = Vec::new();
     let cycles = d.energy.then(|| {
         let mut totals = Vec::<Energy>::new();
-        for (a, m) in design.cells.iter().zip(meters) {
-            let len = m.complete.len().saturating_sub(usize::from(a.clock == 0));
-            totals.resize_with(totals.len().max(len), Energy::default);
-            for (total, e) in totals.iter_mut().zip(m.complete.iter().take(len)) {
-                total.add(e);
+        for (a, mut meter) in design.cells.iter().zip(meters) {
+            if driven(a) {
+                continue;
             }
+            if a.clock == 0 {
+                meter.complete.pop();
+            }
+            let included = !a.ignore_energy;
+            if included {
+                totals.resize_with(totals.len().max(meter.complete.len()), Energy::default);
+                for (total, energy) in totals.iter_mut().zip(&meter.complete) {
+                    total.add(energy);
+                }
+            }
+            cells.push(CellEnergy {
+                id: a.id,
+                included,
+                cycles: meter.complete,
+            });
         }
         totals
     });
@@ -560,6 +606,7 @@ pub fn simulate(
             dt: d.dt,
             stride,
             cycles,
+            cells,
         }),
     })
 }

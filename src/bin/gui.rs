@@ -64,6 +64,7 @@ struct App {
     graph: Option<qcadesigner_rs::graph::Graph>,
     cursor: usize,
     graph_zoom: usize,
+    bus_threshold: f64,
     dynamic: [Dynamics; 2],
     use_vectors: bool,
     vector_text: String,
@@ -107,6 +108,7 @@ impl Default for App {
             graph: None,
             cursor: 0,
             graph_zoom: 1,
+            bus_threshold: 0.5,
             dynamic: [Dynamics::new(false), Dynamics::new(true)],
             use_vectors: false,
             vector_text: String::new(),
@@ -803,18 +805,28 @@ impl App {
                                     cycles.len(),
                                     cycles.iter().map(|e| e.bath).sum::<f64>() / 1.602176462e-19
                                 ));
-                                if ui.button("Export energy…").clicked() {
-                                    if let Some(p) = rfd::FileDialog::new()
-                                        .set_file_name("energy.csv")
-                                        .save_file()
-                                    {
-                                        if let Err(e) = std::fs::File::create(p)
-                                            .map_err(|e| e.to_string())
-                                            .and_then(|f| {
-                                                info.write_energy(std::io::BufWriter::new(f))
-                                            })
+                                for (label, name, per_cell) in [
+                                    ("Export energy…", "energy.csv", false),
+                                    ("Export per-cell energy…", "cell-energy.csv", true),
+                                ] {
+                                    if ui.button(label).clicked() {
+                                        if let Some(p) =
+                                            rfd::FileDialog::new().set_file_name(name).save_file()
                                         {
-                                            self.status = e;
+                                            let result = std::fs::File::create(p)
+                                                .map_err(|e| e.to_string())
+                                                .and_then(|f| {
+                                                    let writer = std::io::BufWriter::new(f);
+                                                    if per_cell {
+                                                        info.write_cell_energy(writer)
+                                                    } else {
+                                                        info.write_energy(writer)
+                                                    }
+                                                });
+                                            match result {
+                                                Ok(()) => self.status = format!("Exported {name}"),
+                                                Err(e) => self.status = e,
+                                            }
                                         }
                                     }
                                 }

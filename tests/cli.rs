@@ -167,6 +167,81 @@ fn native_vectors_bus_edits_and_graph_roundtrip_through_cli() {
     let contents = fs::read_to_string(&graph).unwrap();
     let parsed = qcadesigner_rs::graph::Graph::parse(&contents).unwrap();
     assert_eq!(parsed.traces.len(), 3);
+    assert_eq!(
+        parsed.bus_values(0, 0.5).unwrap(),
+        vec![("signals".into(), "00".into())]
+    );
     assert!(contents.contains("[BUS_DATA]\n1 0\n"));
     assert_eq!(fs::read_to_string(csv).unwrap().lines().count(), 2401);
+}
+
+#[test]
+fn energy_outputs_list_excluded_cells_and_sum_included_cells() {
+    let scratch = Scratch::new();
+    let path = |name| scratch.0.join(name).to_string_lossy().into_owned();
+    let edited = path("excluded.qca");
+    let waveform = path("wave.csv");
+    let total = path("total.csv");
+    let cells = path("cells.csv");
+    let change = cli(&[
+        "edit",
+        "tests/reference/wire.qca",
+        "--op",
+        "set",
+        "--cells",
+        "c0002",
+        "--ignore-energy",
+        "true",
+        "--output",
+        &edited,
+    ]);
+    assert!(
+        change.status.success(),
+        "{}",
+        String::from_utf8_lossy(&change.stderr)
+    );
+    let run = cli(&[
+        "simulate",
+        &edited,
+        "--engine",
+        "energy",
+        "--randomize",
+        "false",
+        "--duration",
+        "2.4e-13",
+        "--clock-period",
+        "4e-14",
+        "--input-period",
+        "4e-14",
+        "--slope-time",
+        "1e-14",
+        "--output",
+        &waveform,
+        "--energy-output",
+        &total,
+        "--cell-energy-output",
+        &cells,
+    ]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let cells = fs::read_to_string(cells).unwrap();
+    assert!(cells.contains("c0002,2,false"));
+    assert!(cells.contains("c0004,2,true"));
+    for row in fs::read_to_string(total).unwrap().lines().skip(1) {
+        let fields: Vec<_> = row.split(',').collect();
+        let bath: f64 = fields[1].parse().unwrap();
+        let cell_sum: f64 = cells
+            .lines()
+            .skip(1)
+            .filter_map(|row| {
+                let fields_cell: Vec<_> = row.split(',').collect();
+                (fields_cell[1] == fields[0] && fields_cell[2] == "true")
+                    .then(|| fields_cell[3].parse::<f64>().unwrap())
+            })
+            .sum();
+        assert!((bath - cell_sum).abs() < 1e-14);
+    }
 }

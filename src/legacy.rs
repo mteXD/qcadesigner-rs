@@ -552,6 +552,36 @@ impl Design {
         Ok(id)
     }
 
+    pub fn set_ignore_energy(&mut self, id: usize, ignored: bool) -> Result<()> {
+        let cell = self.cell(id)?;
+        if cell.ignore_energy == ignored {
+            return Ok(());
+        }
+        let range = cell.range.clone();
+        let mut candidate = self.clone();
+        let field = format!(
+            "cell_options.ignore_energy={}",
+            if ignored { "TRUE" } else { "FALSE" }
+        );
+        if let Some((i, _)) =
+            cell_fields(&self.lines, range.clone())
+                .into_iter()
+                .find(|&(i, scope)| {
+                    scope == CellScope::Properties
+                        && self.lines[i]
+                            .trim()
+                            .starts_with("cell_options.ignore_energy=")
+                })
+        {
+            candidate.lines[i] = field;
+        } else {
+            candidate.splice_lines(range.end - 1..range.end - 1, vec![field]);
+        }
+        candidate.rebuild(&self.ids())?;
+        *self = candidate;
+        Ok(())
+    }
+
     pub fn edit_cell(&mut self, id: usize, edit: CellEdit) -> Result<()> {
         let cell = self.cell(id)?;
         if edit.clock.is_some_and(|c| c > 3) {
@@ -679,56 +709,65 @@ pub struct Bus {
     /// Session cell IDs in the order serialized by BUS_DATA.
     pub members: Vec<usize>,
 }
+/// Decode role-relative indices in design and simulation-output bus layouts.
+pub(crate) fn decode_buses(lines: &[String]) -> Result<Vec<Bus>> {
+    let mut result = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if line.trim() != "[TYPE:BUS]" {
+            continue;
+        }
+        let body = &lines[i + 1..end(lines, i, "BUS")?];
+        let name = field(body, "pszName").unwrap_or("").to_owned();
+        let function = match field(body, "bus_function") {
+            Some("1") => Function::Input,
+            Some("2") => Function::Output,
+            _ => return Err(format!("invalid bus function at line {}", i + 1)),
+        };
+        let start = body
+            .iter()
+            .position(|l| l.trim() == "[BUS_DATA]")
+            .ok_or("missing BUS_DATA")?
+            + 1;
+        let stop = body[start..]
+            .iter()
+            .position(|l| l.trim() == "[#BUS_DATA]")
+            .ok_or("unclosed BUS_DATA")?
+            + start;
+        let mut members = Vec::new();
+        for word in body[start..stop].iter().flat_map(|l| l.split_whitespace()) {
+            let index: usize = word
+                .parse()
+                .map_err(|_| format!("invalid bus index {word}"))?;
+            members.push(index);
+        }
+        if members.is_empty() {
+            return Err(format!("empty bus {name}"));
+        }
+        result.push(Bus {
+            name,
+            function,
+            members,
+        });
+    }
+    Ok(result)
+}
 impl Design {
     pub fn buses(&self) -> Result<Vec<Bus>> {
-        let mut result = Vec::new();
+        let mut buses = decode_buses(&self.lines)?;
         let mut used = std::collections::HashSet::new();
-        for (i, line) in self.lines.iter().enumerate() {
-            if line.trim() != "[TYPE:BUS]" {
-                continue;
-            }
-            let body = &self.lines[i + 1..end(&self.lines, i, "BUS")?];
-            let name = field(body, "pszName").unwrap_or("").to_owned();
-            let function = match field(body, "bus_function") {
-                Some("1") => Function::Input,
-                Some("2") => Function::Output,
-                _ => return Err(format!("invalid bus function at line {}", i + 1)),
-            };
-            let list = self.io(function);
-            let start = body
-                .iter()
-                .position(|l| l.trim() == "[BUS_DATA]")
-                .ok_or("missing BUS_DATA")?
-                + 1;
-            let stop = body[start..]
-                .iter()
-                .position(|l| l.trim() == "[#BUS_DATA]")
-                .ok_or("unclosed BUS_DATA")?
-                + start;
-            let mut members = Vec::new();
-            for word in body[start..stop].iter().flat_map(|l| l.split_whitespace()) {
-                let index: usize = word
-                    .parse()
-                    .map_err(|_| format!("invalid bus index {word}"))?;
-                let cell = self.cells[*list
-                    .get(index)
-                    .ok_or_else(|| format!("out-of-range index {index} in bus {name}"))?]
+        for bus in &mut buses {
+            let master = self.io(bus.function);
+            for member in &mut bus.members {
+                *member = self.cells[*master
+                    .get(*member)
+                    .ok_or_else(|| format!("out-of-range index {member} in bus {}", bus.name))?]
                 .id;
-                if !used.insert(cell) {
-                    return Err(format!("duplicate bus member c{cell:04}"));
+                if !used.insert(*member) {
+                    return Err(format!("duplicate bus member c{member:04}"));
                 }
-                members.push(cell);
             }
-            if members.is_empty() {
-                return Err(format!("empty bus {name}"));
-            }
-            result.push(Bus {
-                name,
-                function,
-                members,
-            });
         }
-        Ok(result)
+        Ok(buses)
     }
     pub fn exhaustive_order(&self, role: Function) -> Result<Vec<usize>> {
         let master = self.io(role);
@@ -1069,6 +1108,55 @@ impl Design {
         *self = candidate;
         Ok(self.layers.len() - 1)
     }
+    pub fn rename_layer(&mut self, layer: usize, name: &str) -> Result<()> {
+        if name.trim().is_empty() || name.contains(['\r', '\n', '\0']) {
+            return Err("invalid layer name".into());
+        }
+        let range = self
+            .layer_ranges
+            .get(layer)
+            .ok_or("unknown cell layer")?
+            .clone();
+        let header_end = (range.start + 1..range.end - 1)
+            .find(|&i| self.lines[i].trim().starts_with("[TYPE:"))
+            .unwrap_or(range.end - 1);
+        let line = (range.start + 1..header_end)
+            .find(|&i| self.lines[i].trim().starts_with("pszDescription="));
+        let mut candidate = self.clone();
+        let field = format!("pszDescription={name}");
+        if let Some(i) = line {
+            candidate.lines[i] = field;
+        } else {
+            candidate.splice_lines(header_end..header_end, vec![field]);
+        }
+        candidate.rebuild(&self.ids())?;
+        *self = candidate;
+        Ok(())
+    }
+
+    pub fn remove_empty_layer(&mut self, layer: usize) -> Result<()> {
+        let range = self
+            .layer_ranges
+            .get(layer)
+            .ok_or("unknown cell layer")?
+            .clone();
+        if self.layers.len() == 1 {
+            return Err("keep at least one cell layer".into());
+        }
+        if self.cells.iter().any(|c| c.layer == layer)
+            || self.lines[range.start + 1..range.end - 1]
+                .iter()
+                .any(|l| l.trim().starts_with("[TYPE:"))
+        {
+            return Err("only empty cell layers can be removed".into());
+        }
+        let mut candidate = self.clone();
+        candidate.splice_lines(range, Vec::new());
+        candidate.rebuild(&self.ids())?;
+        *self = candidate;
+        Ok(())
+    }
+
     pub fn move_layer(&mut self, from: usize, to: usize) -> Result<()> {
         if from == to && from < self.layers.len() {
             return Ok(());

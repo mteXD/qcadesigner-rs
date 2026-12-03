@@ -38,7 +38,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libglib2.0-dev
       - run: python3 -m unittest discover -s tools/reference -p 'test_*.py' -v
       - run: python3 tools/reference/regenerate.py --portable-check --build-dir /tmp/qca-reference-ci
-      - run: cargo test --test numerical
+      - run: python3 -B tools/dynamic-reference/generate.py
+      - run: cargo test --test numerical --test dynamics
       - uses: actions/upload-artifact@v4
         if: always()
         with:

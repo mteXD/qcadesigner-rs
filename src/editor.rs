@@ -197,6 +197,16 @@ impl Editor {
         let ids: Vec<_> = self.selection().iter().copied().collect();
         self.transaction(|d| d.translate_cells(&ids, dx, dy))
     }
+    pub fn set_ignore_energy(&mut self, ignored: bool) -> Result<()> {
+        let ids: Vec<_> = self.selection().iter().copied().collect();
+        self.transaction(|d| {
+            for id in ids {
+                d.set_ignore_energy(id, ignored)?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn copy(&self) -> Result<crate::legacy::Clipboard> {
         self.design()
             .copy_cells(&self.selection().iter().copied().collect::<Vec<_>>())
@@ -217,6 +227,12 @@ impl Editor {
     }
     pub fn add_layer(&mut self, name: &str) -> Result<usize> {
         self.transaction(|d| d.add_layer(name))
+    }
+    pub fn rename_layer(&mut self, layer: usize, name: &str) -> Result<()> {
+        self.transaction(|d| d.rename_layer(layer, name))
+    }
+    pub fn remove_empty_layer(&mut self, layer: usize) -> Result<()> {
+        self.transaction(|d| d.remove_empty_layer(layer))
     }
     pub fn move_layer(&mut self, from: usize, to: usize) -> Result<()> {
         self.transaction(|d| d.move_layer(from, to))

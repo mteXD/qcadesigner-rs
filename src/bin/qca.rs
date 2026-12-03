@@ -14,10 +14,11 @@ use std::{
 mod edit;
 const HELP: &str = r#"QCADesigner-RS experimental CLI
 qca new --output empty.qca
-qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|add-bus|remove-bus --output NEW.qca
+qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|rename-layer|remove-empty-layer|add-bus|remove-bus --output NEW.qca
   add --layer 1 --x NM --y NM; set --cells ID,... [--clock 0..3 --role input|output|fixed|normal
-  --label TEXT --polarization P]; delete --cells IDS; rotate --cells IDS --degrees N;
+  --label TEXT --polarization P --ignore-energy true|false]; delete --cells IDS; rotate --cells IDS --degrees N;
   copy --cells IDS --layer N --dx NM --dy NM; add-layer --name NAME; move-layer --layer N --to N;
+  rename-layer --layer N --name NAME; remove-empty-layer --layer N;
   add-bus --name NAME --cells IDS (in bit order); remove-bus --name NAME.
 qca graph-csv GRAPH --output traces.csv
 qca inspect CIRCUIT.qca
@@ -32,7 +33,7 @@ Experiments: one selected cell at a time, circular Cartesian grid, --max-cases (
 simulate --engine bistable|coherence|energy; --vector-table FILE loads a native input mask and vectors.
 simulate --format csv|qcad selects the waveform file format.
 Coherence/energy: --duration SEC --time-step SEC --temperature K --relaxation SEC --method euler|rk4.
-Energy: --energy-output FILE --clock-period SEC --input-period SEC --slope-time SEC
+Energy: --energy-output FILE --cell-energy-output FILE --clock-period SEC --input-period SEC --slope-time SEC
   --clock-type gaussian|cosine|ramp --zero-mode true|false. Energy CSV reports complete cycles in eV."#;
 fn opt(args: &[String]) -> Result<BTreeMap<String, String>> {
     let mut m = BTreeMap::new();
@@ -173,6 +174,7 @@ fn run() -> Result<()> {
                 allowed.retain(|k| *k != "amplitude" && *k != "cycles");
                 allowed.extend([
                     "energy-output",
+                    "cell-energy-output",
                     "clock-period",
                     "input-period",
                     "slope-time",
@@ -304,13 +306,21 @@ fn run() -> Result<()> {
                     s.samples,
                     info.dt * info.stride as f64
                 );
-                if let Some(path) = m.get("energy-output") {
-                    let f = fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(path)
-                        .map_err(|e| format!("energy output {path}: {e}"))?;
-                    info.write_energy(BufWriter::new(f))?;
+                for option in ["energy-output", "cell-energy-output"] {
+                    if let Some(path) = m.get(option) {
+                        let file = BufWriter::new(
+                            fs::OpenOptions::new()
+                                .write(true)
+                                .create_new(true)
+                                .open(path)
+                                .map_err(|e| format!("{option} {path}: {e}"))?,
+                        );
+                        if option == "energy-output" {
+                            info.write_energy(file)?;
+                        } else {
+                            info.write_cell_energy(file)?;
+                        }
+                    }
                 }
                 if let Some(cycles) = &info.cycles {
                     eprintln!(
