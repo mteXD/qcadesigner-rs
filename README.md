@@ -151,6 +151,8 @@ Choose **Drawing → Ruler** to capture two canvas points or enter ruler bounds 
 qca print DESIGN.qca --pages 2x3 --page-order down --center true --output TILE-SET.html
 ```
 
-Omit `--pages` for the single-page default. An explicit grid can contain up to 64 sheets.
+Omit both `--pages` and `--scale` to fit the design on one sheet. An explicit grid can contain up to 64 sheets.
 
 For a fixed physical scale, select **Use fixed scale** after enabling tiled printing. The exporter computes the sheet count from the selected paper and scale. For example, `qca print DESIGN.qca --scale 0.5 --output SCALED.html` allocates 0.5 mm on paper per nanometer in the design. Print at 100% and disable the browser's headers and footers to preserve that scale.
+
+Set each sheet edge under **Margins (mm)** or use `--margins TOP,RIGHT,BOTTOM,LEFT`, for example `--margins 20,25,15,35`. Each edge defaults to 12 mm. Margins apply to the selected paper orientation in all three print modes. They must be finite and nonnegative and leave room for the drawing and its 12 mm title band.

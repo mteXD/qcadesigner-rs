@@ -105,6 +105,28 @@ impl App {
                 ui.checkbox(&mut prompt.print.landscape, "Landscape");
                 ui.checkbox(&mut prompt.print.monochrome, "Monochrome");
                 ui.checkbox(&mut prompt.print.letter, "US Letter");
+                ui.label("Margins (mm)");
+                let margins = &mut prompt.print.margins;
+                egui::Grid::new("print margins").show(ui, |ui| {
+                    for (index, (edge, margin)) in [
+                        ("Top", &mut margins.top),
+                        ("Right", &mut margins.right),
+                        ("Bottom", &mut margins.bottom),
+                        ("Left", &mut margins.left),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        ui.label(edge);
+                        let control = ui.add(egui::DragValue::new(margin).speed(0.1));
+                        if edge == "Left" {
+                            self.record("file margin left", control.rect);
+                        }
+                        if index % 2 == 1 {
+                            ui.end_row();
+                        }
+                    }
+                });
                 let mut tiled = prompt.print.tiles.is_some();
                 let toggle = ui.checkbox(&mut tiled, "Tile across sheets");
                 self.record("file tile", toggle.rect);

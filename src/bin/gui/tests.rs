@@ -816,20 +816,28 @@ fn ruler_axis_aligned_pick_and_update_are_undoable() {
 
 #[test]
 fn print_dialog_exports_two_tiles_when_selected() {
-    let html = print_dialog_export(false);
+    let html = print_dialog_export(false, None);
     assert_eq!(html.matches("<section class=\"print-tile\"").count(), 2);
     assert!(html.contains("Page 2/2 · Column 2, row 1"));
 }
 
 #[test]
 fn print_dialog_fixed_scale_paginates_oversized_design() {
-    let html = print_dialog_export(true);
+    let html = print_dialog_export(true, None);
     assert_eq!(html.matches("<section class=\"print-tile\"").count(), 4);
     assert!(html.contains("Page 4/4 · Column 4, row 1"));
     assert!(html.contains("viewBox=\"-72 -130.5 186 261\""));
 }
 
-fn print_dialog_export(fixed: bool) -> String {
+#[test]
+fn print_dialog_left_margin_changes_fixed_scale_sheet_count() {
+    let html = print_dialog_export(true, Some("60"));
+    assert!(html.contains("margin:12mm 12mm 12mm 60mm"));
+    assert_eq!(html.matches("<section class=\"print-tile\"").count(), 5);
+    assert!(html.contains("viewBox=\"-45 -130.5 138 261\""));
+}
+
+fn print_dialog_export(fixed: bool, left_margin: Option<&str>) -> String {
     let ctx = egui::Context::default();
     let mut app = App::default();
     let mut design = Design::parse(include_str!("../../../tests/reference/wire.qca")).unwrap();
@@ -846,8 +854,17 @@ fn print_dialog_export(fixed: bool) -> String {
         let mode = app.layout["file fixed scale"].center();
         click(&mut app, &ctx, mode);
     }
-    let path =
-        std::env::temp_dir().join(format!("qca-gui-tiles-{}-{fixed}.html", std::process::id()));
+    if let Some(value) = left_margin {
+        let left = app.layout["file margin left"].center();
+        click(&mut app, &ctx, left);
+        frame(&mut app, &ctx, vec![egui::Event::Text(value.into())], false);
+        frame(&mut app, &ctx, vec![key(Key::Enter)], false);
+    }
+    let path = std::env::temp_dir().join(format!(
+        "qca-gui-tiles-{}-{fixed}-{}.html",
+        std::process::id(),
+        left_margin.unwrap_or("default")
+    ));
     let entry = app.layout["file path"].center();
     click(&mut app, &ctx, entry);
     frame(

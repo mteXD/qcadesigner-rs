@@ -19,7 +19,66 @@ pub struct Options {
     pub landscape: bool,
     pub monochrome: bool,
     pub letter: bool,
+    pub margins: Margins,
     pub tiles: Option<Tiles>,
+}
+
+/// Distances in millimeters from the edges of the oriented sheet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Margins {
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub left: f64,
+}
+
+impl Default for Margins {
+    fn default() -> Self {
+        Self {
+            top: 12.,
+            right: 12.,
+            bottom: 12.,
+            left: 12.,
+        }
+    }
+}
+
+impl Margins {
+    fn page_geometry(self, letter: bool, landscape: bool) -> Result<([f64; 2], String)> {
+        let Self {
+            top,
+            right,
+            bottom,
+            left,
+        } = self;
+        if [top, right, bottom, left]
+            .iter()
+            .any(|margin| !margin.is_finite() || *margin < 0.)
+        {
+            return Err("print margins must be finite and nonnegative (mm)".into());
+        }
+        // Paper dimensions in tenths of a millimeter keep default Letter output exact.
+        let (mut width, mut height) = if letter {
+            (2159., 2794.)
+        } else {
+            (2100., 2970.)
+        };
+        if landscape {
+            std::mem::swap(&mut width, &mut height);
+        }
+        const TITLE_BAND_MM: f64 = 12.;
+        let width = (width - 10. * (left + right)) / 10.;
+        let height = (height - 10. * (top + bottom + TITLE_BAND_MM)) / 10.;
+        if width <= 0. || height <= 0. {
+            return Err("print margins leave no drawing area on the selected paper after reserving 12 mm for the title".into());
+        }
+        let css = if self == Self::default() {
+            "12mm".into()
+        } else {
+            format!("{top}mm {right}mm {bottom}mm {left}mm")
+        };
+        Ok(([width, height], css))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,12 +257,9 @@ pub fn write_html(
     } else {
         "portrait"
     };
-    let (w, h) = match (options.letter, options.landscape) {
-        (true, true) => (255.4, 179.9),
-        (true, false) => (191.9, 243.4),
-        (false, true) => (273., 174.),
-        (false, false) => (186., 261.),
-    };
+    let ([w, h], margins) = options
+        .margins
+        .page_geometry(options.letter, options.landscape)?;
     let bounds = Bounds {
         x: lo[0] - 6.,
         y: lo[1] - 6.,
@@ -277,7 +333,7 @@ pub fn write_html(
             writeln!(drawing,"<text x=\"{}\" y=\"{}\" font-size=\"{font}\" fill=\"{ink}\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">{}</text>",a.bounds.x,a.bounds.y+font,a.bounds.width,escape(text)).unwrap();
         }
     }
-    let header=format!("<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<style>@page{{size:{paper} {orientation};margin:12mm}}body{{margin:0;color:#191919;font:12pt sans-serif}}h1{{font-size:12pt;line-height:5mm;margin:0 0 3mm;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}svg{{display:block;max-width:100%;height:auto}}@media print{{svg{{width:{w}mm;height:{h}mm;break-inside:avoid}}.print-tile:not(:last-child){{break-after:page}}}}</style>\n<body>\n");
+    let header=format!("<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<style>@page{{size:{paper} {orientation};margin:{margins}}}body{{margin:0;color:#191919;font:12pt sans-serif}}h1{{font-size:12pt;line-height:5mm;margin:0 0 3mm;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}svg{{display:block;max-width:100%;height:auto}}@media print{{svg{{width:{w}mm;height:{h}mm;break-inside:avoid}}.print-tile:not(:last-child){{break-after:page}}}}</style>\n<body>\n");
     let mut write = || -> std::io::Result<()> {
         writer.write_all(header.as_bytes())?;
         let mut page = |caption: &str,

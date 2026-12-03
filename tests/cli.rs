@@ -714,3 +714,84 @@ fn print_fixed_scale_derives_page_count_without_rescaling() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("choose either --pages or --scale"));
 }
+
+#[test]
+fn print_asymmetric_margins_resize_fit_and_fixed_tiles() {
+    let scratch = Scratch::new();
+    let path = |name: &str| scratch.0.join(name).to_str().unwrap().to_owned();
+    let wire = "tests/reference/wire.qca";
+    let oversized = path("oversized.qca");
+    let run = cli(&[
+        "move", wire, "--cell", "c0004", "--dx", "540", "--dy", "0", "--output", &oversized,
+    ]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    for (mode, setting, sheets, first_view, next_view) in [
+        ("--scale", "1", 5, "-15 -24 150 250", "135 -24 150 250"),
+        ("--pages", "2x1", 2, "-15 -24 315 525", "300 -24 315 525"),
+    ] {
+        let output = path(&format!("{mode}.html"));
+        let run = cli(&[
+            "print",
+            &oversized,
+            mode,
+            setting,
+            "--center",
+            "false",
+            "--margins",
+            "20,25,15,35",
+            "--output",
+            &output,
+        ]);
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let html = fs::read_to_string(output).unwrap();
+        assert!(html.contains("margin:20mm 25mm 15mm 35mm"));
+        assert!(html.contains("width:150mm;height:250mm"));
+        assert_eq!(
+            html.matches("<section class=\"print-tile\"").count(),
+            sheets
+        );
+        for view in [first_view, next_view] {
+            assert!(
+                html.contains(&format!("viewBox=\"{view}\"")),
+                "{mode}: {view}"
+            );
+        }
+    }
+}
+
+#[test]
+fn print_rejects_invalid_custom_margins_before_creating_output() {
+    let scratch = Scratch::new();
+    let output = scratch.0.join("invalid.html");
+    for (margins, error) in [
+        ("20,10,1", "expected --margins TOP,RIGHT,BOTTOM,LEFT in mm"),
+        ("foo,0,0,0", "invalid top print margin (mm)"),
+        ("0,-1,0,0", "finite and nonnegative"),
+        ("0,0,NaN,0", "finite and nonnegative"),
+        ("0,0,0,inf", "finite and nonnegative"),
+        ("0,105,0,105", "leave no drawing area"),
+        ("140,0,145,0", "leave no drawing area"),
+    ] {
+        let run = cli(&[
+            "print",
+            "tests/reference/wire.qca",
+            "--margins",
+            margins,
+            "--output",
+            output.to_str().unwrap(),
+        ]);
+        assert!(!run.status.success(), "{margins}");
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(stderr.contains(error), "{margins}: {stderr}");
+        assert!(!output.exists());
+    }
+}

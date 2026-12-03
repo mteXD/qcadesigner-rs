@@ -23,6 +23,7 @@ qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|rename-lay
 qca graph-csv GRAPH --output traces.csv
 qca inspect CIRCUIT.qca [--annotations true]
 qca print CIRCUIT.qca --output PAGE.html [--landscape true --monochrome true --letter true]
+  --margins TOP,RIGHT,BOTTOM,LEFT sets the four paper margins in mm (default 12 each).
   --pages COLSxROWS or --scale MM_PER_NM tiles at a common scale.
   Tiled options: --page-order across|down --center true|false.
 qca edit CIRCUIT --op add-annotation|set-annotation|remove-annotation|apply-region --output NEW.qca
@@ -164,6 +165,7 @@ fn run() -> Result<()> {
                 "landscape",
                 "monochrome",
                 "letter",
+                "margins",
                 "pages",
                 "scale",
                 "page-order",
@@ -173,7 +175,26 @@ fn run() -> Result<()> {
         }) {
             return Err("unknown print option".into());
         }
-        use qcadesigner_rs::print::{PageOrder, TileSizing, Tiles};
+        use qcadesigner_rs::print::{Margins, PageOrder, TileSizing, Tiles};
+        let mut margins = Margins::default();
+        if let Some(value) = m.get("margins") {
+            let fields: Vec<_> = value.split(',').collect();
+            let &[top, right, bottom, left] = fields.as_slice() else {
+                return Err("expected --margins TOP,RIGHT,BOTTOM,LEFT in mm".into());
+            };
+            let margin = |edge, value: &str| {
+                value
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|_| format!("invalid {edge} print margin (mm): {value}"))
+            };
+            margins = Margins {
+                top: margin("top", top)?,
+                right: margin("right", right)?,
+                bottom: margin("bottom", bottom)?,
+                left: margin("left", left)?,
+            };
+        }
         let sizing = match (m.get("pages"), m.get("scale")) {
             (Some(_), Some(_)) => return Err("choose either --pages or --scale".into()),
             (Some(pages), None) => {
@@ -209,6 +230,7 @@ fn run() -> Result<()> {
             landscape: parse(&m, "landscape", false)?,
             monochrome: parse(&m, "monochrome", false)?,
             letter: parse(&m, "letter", false)?,
+            margins,
             tiles,
         };
         let title = std::path::Path::new(&a[1])
