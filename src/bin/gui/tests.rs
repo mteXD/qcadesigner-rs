@@ -1,0 +1,699 @@
+use super::*;
+use eframe::egui::{Key, PointerButton};
+
+fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>, ctrl: bool) {
+    let _ = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200., 800.))),
+            modifiers: egui::Modifiers {
+                ctrl,
+                ..Default::default()
+            },
+            events,
+            ..Default::default()
+        },
+        |ctx| app.ui(ctx),
+    );
+}
+fn key(key: Key) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers {
+            ctrl: true,
+            ..Default::default()
+        },
+    }
+}
+fn click(app: &mut App, ctx: &egui::Context, pos: Pos2) {
+    frame(
+        app,
+        ctx,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            },
+        ],
+        false,
+    );
+    frame(
+        app,
+        ctx,
+        vec![egui::Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        }],
+        false,
+    );
+    // Floating menus settle their measured/constrained bounds on the next frame.
+    frame(app, ctx, vec![], false);
+}
+#[test]
+fn keyboard_zoom_is_camera_only_and_scoped() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let layout = app.layout.clone();
+    let font = ctx.style().text_styles.clone();
+    let pos = layout["viewport"].center();
+    let zoom = app.camera.zoom;
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::PointerMoved(pos), key(Key::Plus)],
+        true,
+    );
+    frame(&mut app, &ctx, vec![], false);
+    assert!(app.camera.zoom > zoom);
+    assert_eq!(ctx.zoom_factor(), 1.);
+    assert_eq!(ctx.style().text_styles, font);
+    for name in ["ribbon", "simulation", "menu"] {
+        assert_eq!(app.layout[name], layout[name]);
+    }
+    let zoom = app.camera.zoom;
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::PointerMoved(Pos2::new(1100., 100.)),
+            key(Key::Minus),
+        ],
+        true,
+    );
+    assert_eq!(app.camera.zoom, zoom);
+    app.set_action(Action::Add);
+    frame(&mut app, &ctx, vec![], false);
+    let label = app.layout["label"].center();
+    click(&mut app, &ctx, label);
+    assert!(ctx.wants_keyboard_input());
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::PointerMoved(pos), key(Key::Minus)],
+        true,
+    );
+    assert_eq!(app.camera.zoom, zoom);
+}
+
+#[test]
+fn minus_reset_and_transforms_do_not_resize_ui() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let pos = app.layout["viewport"].center();
+    let layout = app.layout.clone();
+    for (key_code, expected) in [(Key::Minus, 2. / 1.2), (Key::Num0, 2.)] {
+        frame(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(pos), key(key_code)],
+            true,
+        );
+        frame(&mut app, &ctx, vec![], false);
+        assert!((app.camera.zoom - expected).abs() < 1e-6);
+        assert_eq!(ctx.zoom_factor(), 1.);
+        for name in ["menu", "ribbon", "simulation"] {
+            assert_eq!(layout[name], app.layout[name]);
+        }
+    }
+    let rect = app.layout["viewport"];
+    let anchor = rect.center() + Vec2::new(60., 35.);
+    let world = app.camera.world(rect, anchor);
+    app.camera.zoom_at(rect, anchor, 1.7);
+    let actual = app.camera.world(rect, anchor);
+    assert!((world.0 - actual.0).abs() < 1e-4 && (world.1 - actual.1).abs() < 1e-4);
+    assert!((app.camera.screen(rect, world.0, world.1) - anchor).length() < 1e-4);
+}
+
+fn pointer(pos: Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    }
+}
+#[test]
+fn escape_cancels_preview_without_history_or_dirty_change() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    app.add_at(0., 0.);
+    app.editor.mark_saved();
+    app.set_action(Action::Select);
+    frame(&mut app, &ctx, vec![], false);
+    let pos = app.layout["viewport"].center();
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::PointerMoved(pos), pointer(pos, true)],
+        false,
+    );
+    let end = pos + Vec2::new(120., 40.);
+    frame(&mut app, &ctx, vec![egui::Event::PointerMoved(end)], false);
+    assert!(app.editor.is_dragging());
+    assert!(app.editor.preview_design().cells[0].x > 0.);
+    assert_eq!(app.editor.design().cells[0].x, 0.);
+    frame(&mut app, &ctx, vec![key(Key::Escape)], false);
+    frame(&mut app, &ctx, vec![pointer(end, false)], false);
+    assert!(!app.editor.is_dragging());
+    assert!(!app.editor.is_dirty());
+    assert_eq!(app.editor.design().cells[0].x, 0.);
+    app.undo();
+    assert!(app.editor.design().cells.is_empty());
+}
+
+#[test]
+fn snapped_properties_overlap_history_save_and_new_document() {
+    let mut app = App::default();
+    app.grids = vec![Grid::new(-3., 7., 20.).unwrap()];
+    app.add_at(0., 0.);
+    let id = app.selected().unwrap();
+    assert_eq!(
+        (
+            app.editor.design().cells[0].x,
+            app.editor.design().cells[0].y
+        ),
+        (-3., 7.)
+    );
+    let before = app.editor.identity();
+    app.add_at(1., 1.);
+    assert_eq!(app.editor.identity(), before);
+    app.dx = 27.;
+    app.dy = -11.;
+    app.move_selected();
+    let c = app.editor.design().cell(id).unwrap();
+    assert_eq!((c.x, c.y), (17., -13.));
+    app.draft_function = Function::Fixed;
+    app.draft_clock = 3;
+    app.draft_label = "fixed +".into();
+    app.draft_set_polarization = true;
+    app.draft_polarization = 0.5;
+    app.apply_properties();
+    let c = app.editor.design().cell(id).unwrap();
+    assert_eq!(
+        (c.function, c.clock, c.label.as_str()),
+        (Function::Fixed, 3, "fixed +")
+    );
+    let path = std::env::temp_dir().join(format!("qca-gui-save-{}.qca", std::process::id()));
+    app.save_to(path.clone());
+    assert!(!app.editor.is_dirty());
+    app.dx = 20.;
+    app.dy = 0.;
+    app.move_selected();
+    assert!(app.editor.is_dirty());
+    app.undo();
+    assert!(!app.editor.is_dirty());
+    app.redo();
+    assert!(app.editor.is_dirty());
+    let saved = Design::load(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(saved.cells[0].label, "fixed +");
+    app.replace_document(Design::empty(), None);
+    assert!(app.editor.design().cells.is_empty());
+    assert!(!app.editor.is_dirty() && !app.editor.can_undo() && app.editor.selection().is_empty());
+    assert_eq!(app.editor.tool(), Tool::Select);
+}
+
+fn completed_job(app: &mut App) -> Arc<AtomicBool> {
+    let simulation = Simulation {
+        samples: 4,
+        traces: vec![],
+        clocks: std::array::from_fn(|_| vec![0.; 4]),
+        unconverged: 0,
+    };
+    let (tx, rx) = mpsc::channel();
+    tx.send(Ok(simulation)).unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    app.job = Some(Job {
+        key: app.run_key(),
+        rx,
+        cancel: cancel.clone(),
+        progress: Arc::new(AtomicU32::new(0)),
+    });
+    cancel
+}
+#[test]
+fn stale_document_config_engine_and_cancelled_completed_workers_are_rejected() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    app.add_at(0., 0.);
+    completed_job(&mut app);
+    app.poll(&ctx);
+    assert!(app.result.is_some());
+    app.config.seed += 1;
+    app.invalidate_stale();
+    assert!(app.result.is_none());
+    let cancel = completed_job(&mut app);
+    app.config.samples += 4;
+    app.poll(&ctx);
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(app.result.is_none() && app.job.is_none());
+    let cancel = completed_job(&mut app);
+    app.editor.translate_selection(20., 0.).unwrap();
+    app.poll(&ctx);
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(app.result.is_none());
+    app.undo();
+    app.poll(&ctx);
+    assert!(app.result.is_none());
+    let cancel = completed_job(&mut app);
+    app.engine = 1;
+    app.poll(&ctx);
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(app.result.is_none());
+    app.engine = 0;
+    let cancel = completed_job(&mut app);
+    app.cancel();
+    app.poll(&ctx);
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(app.result.is_none());
+    let cancel = completed_job(&mut app);
+    cancel.store(true, Ordering::Relaxed);
+    app.poll(&ctx);
+    assert!(app.result.is_none());
+    let cancel = completed_job(&mut app);
+    app.replace_document(Design::empty(), None);
+    app.poll(&ctx);
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(app.result.is_none());
+}
+#[test]
+fn ribbon_add_select_drag_delete_and_panel_retention() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    assert!(app.editor.design().cells.is_empty());
+    assert!(app.layout["ribbon"].right() < app.layout["simulation"].left());
+    assert!(app.layout["menu"].bottom() <= app.layout["ribbon"].top());
+    let button = app_layout_center("Add", &app);
+    click(&mut app, &ctx, button);
+    let pos = app.layout["viewport"].center();
+    click(&mut app, &ctx, pos);
+    assert_eq!(app.editor.design().cells.len(), 1);
+    let id = app.editor.design().cells[0].id;
+    let button = app_layout_center("Select", &app);
+    click(&mut app, &ctx, button);
+    let target = pos + Vec2::new(80., 0.);
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            },
+        ],
+        false,
+    );
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::PointerMoved(target)],
+        false,
+    );
+    frame(
+        &mut app,
+        &ctx,
+        vec![egui::Event::PointerButton {
+            pos: target,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Default::default(),
+        }],
+        false,
+    );
+    assert!(app.editor.design().cell(id).unwrap().x > 0.);
+    app.undo();
+    assert_eq!(app.editor.design().cell(id).unwrap().x, 0.);
+    let button = app_layout_center("Delete", &app);
+    click(&mut app, &ctx, button);
+    click(&mut app, &ctx, pos);
+    assert!(app.editor.design().cells.is_empty());
+    assert!(app.layout.contains_key("simulation"));
+}
+fn app_layout_center(name: &str, app: &App) -> Pos2 {
+    app.layout[name].center()
+}
+
+#[test]
+fn file_view_menus_and_edit_ribbon_keep_simulation_panel() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    app.add_at(0., 0.);
+    app.editor.mark_saved();
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let panel = app.layout["simulation"];
+    let edit = app.layout["Edit"].center();
+    click(&mut app, &ctx, edit);
+    assert_eq!(app.action, Action::Edit);
+    assert_eq!(app.editor.tool(), Tool::Select);
+    assert!(app.layout.contains_key("label"));
+    let file = app.layout["File"].center();
+    assert!(app.layout["menu"].contains(file));
+    click(&mut app, &ctx, file);
+    let new = app.layout["New"].center();
+    click(&mut app, &ctx, new);
+    assert!(app.editor.design().cells.is_empty());
+    let view = app.layout["View"].center();
+    click(&mut app, &ctx, view);
+    let zoom = app.layout["Zoom in"].center();
+    let before = app.camera.zoom;
+    click(&mut app, &ctx, zoom);
+    assert!(app.camera.zoom > before);
+    assert_eq!(ctx.zoom_factor(), 1.);
+    assert_eq!(app.layout["simulation"], panel);
+    assert!(panel.contains(app.layout["Simulation heading"].center()));
+}
+
+#[test]
+fn painted_charge_matches_serialized_diagonals_zero_and_fractional() {
+    let mut d = Design::empty();
+    let id = d.add_cell(NewCell::at(0, 0., 0.)).unwrap();
+    let ctx = egui::Context::default();
+    let camera = Camera {
+        zoom: 8.,
+        center: Vec2::ZERO,
+    };
+    let rect = Rect::from_min_size(Pos2::ZERO, Vec2::splat(300.));
+    for polarization in [-1., -0.5, 0., 0.5, 1.] {
+        d.edit_cell(
+            id,
+            CellEdit {
+                function: Some(Function::Fixed),
+                polarization: Some(polarization),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // Ensure we paint serialized charge, not an editor-side cached draft.
+        let saved = Design::parse(&d.text()).unwrap();
+        let cell = &saved.cells[0];
+        let output = ctx.run(Default::default(), |ctx| {
+            presentation::paint_cell(&ctx.debug_painter(), cell, &camera, rect, false);
+        });
+        let fills: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| {
+                if let egui::Shape::Circle(circle) = &s.shape {
+                    (circle.fill != Color32::TRANSPARENT).then_some(circle)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(fills.len(), if polarization.abs() == 1. { 2 } else { 4 });
+        for dot in cell.dots {
+            let fraction = presentation::occupancy(dot.charge).unwrap();
+            let pos = camera.screen(rect, dot.x, dot.y);
+            let fill = fills.iter().find(|f| f.center == pos);
+            if fraction == 0. {
+                assert!(fill.is_none());
+            } else {
+                let fill = fill.unwrap();
+                assert!(
+                    (fill.radius - dot.diameter as f32 * camera.zoom / 2. * fraction as f32).abs()
+                        < 1e-5
+                );
+                assert_eq!(fill.fill, presentation::PHASE_COLORS[cell.clock]);
+            }
+        }
+        if polarization == 1. {
+            assert!(fills
+                .iter()
+                .any(|f| f.center == camera.screen(rect, cell.dots[0].x, cell.dots[0].y)));
+        }
+        if polarization == -1. {
+            assert!(fills
+                .iter()
+                .any(|f| f.center == camera.screen(rect, cell.dots[1].x, cell.dots[1].y)));
+        }
+    }
+    // A normal cell with all-zero saved charge must not acquire two guessed electrons.
+    let mut cell = d.cell(id).unwrap().clone();
+    cell.function = Function::Normal;
+    for dot in &mut cell.dots {
+        dot.charge = 0.;
+    }
+    let output = ctx.run(Default::default(), |ctx| {
+        presentation::paint_cell(&ctx.debug_painter(), &cell, &camera, rect, false)
+    });
+    assert!(!output
+        .shapes
+        .iter()
+        .any(|s| matches!(&s.shape,egui::Shape::Circle(c) if c.fill!=Color32::TRANSPARENT)));
+}
+
+#[test]
+fn actual_background_worker_completes_and_retains_results_panel() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    app.replace_document(
+        Design::parse(include_str!("../../../examples/wire.qca")).unwrap(),
+        None,
+    );
+    app.config.samples = 32;
+    app.start();
+    assert!(app.job.is_some());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while app.job.is_some() && std::time::Instant::now() < deadline {
+        app.poll(&ctx);
+        std::thread::yield_now();
+    }
+    assert!(app.result.is_some(), "{}", app.status);
+    assert_eq!(app.result.as_ref().unwrap().samples, 32);
+    frame(&mut app, &ctx, vec![], false);
+    assert!(app.layout.contains_key("simulation"));
+}
+
+fn substrate_document(spacing: f64) -> Design {
+    let text=Design::empty().text().replace("[#TYPE:QCADLayer]",&format!(
+        "[TYPE:QCADSubstrate]\n[TYPE:QCADDesignObject]\nbounding_box.xWorld=-3\nbounding_box.yWorld=7\n[#TYPE:QCADDesignObject]\ngrid_spacing={spacing}\n[#TYPE:QCADSubstrate]\n[#TYPE:QCADLayer]"));
+    Design::parse(&text).unwrap()
+}
+#[test]
+fn substrate_grid_is_loaded_and_invalid_grid_load_is_atomic() {
+    let mut app = App::default();
+    app.replace_document(
+        substrate_document(23.),
+        Some(PathBuf::from("substrate.qca")),
+    );
+    assert_eq!(app.grid(), Grid::new(-3., 7., 23.).unwrap());
+    app.add_at(15., 3.);
+    assert_eq!(
+        (
+            app.editor.design().cells[0].x,
+            app.editor.design().cells[0].y
+        ),
+        (20., 7.)
+    );
+    let key = app.run_key();
+    let layers = app.show_layers.clone();
+    app.replace_document(substrate_document(0.), None);
+    assert_eq!(
+        app.run_key(),
+        key,
+        "a rejected load must preserve the current session"
+    );
+    assert_eq!(app.path, Some(PathBuf::from("substrate.qca")));
+    assert_eq!(app.show_layers, layers);
+    assert_eq!(app.grid(), Grid::new(-3., 7., 23.).unwrap());
+    assert!(app.status.contains("Invalid substrate grid"));
+}
+
+#[test]
+fn different_layer_overlap_is_allowed_same_layer_move_is_atomic() {
+    let text=Design::empty().text().replace("[#TYPE:DESIGN]","[TYPE:QCADLayer]\ntype=1\nstatus=0\npszDescription=Upper\n[#TYPE:QCADLayer]\n[#TYPE:DESIGN]");
+    let mut app = App::default();
+    app.replace_document(Design::parse(&text).unwrap(), None);
+    app.add_at(0., 0.);
+    app.layer = 1;
+    app.add_at(0., 0.);
+    assert_eq!(app.editor.design().cells.len(), 2);
+    app.add_at(40., 0.);
+    let key = app.editor.identity();
+    app.dx = -40.;
+    app.move_selected();
+    assert_eq!(app.editor.identity(), key);
+    assert_eq!(
+        app.editor.design().cell(app.selected().unwrap()).unwrap().x,
+        40.
+    );
+}
+
+#[test]
+fn occupancy_and_phase_are_not_role_or_logic_guesses() {
+    let mut d = Design::empty();
+    let id = d.add_cell(NewCell::at(0, 0., 0.)).unwrap();
+    for role in [
+        Function::Normal,
+        Function::Input,
+        Function::Output,
+        Function::Fixed,
+    ] {
+        for phase in 0..4 {
+            d.edit_cell(
+                id,
+                CellEdit {
+                    function: Some(role),
+                    clock: Some(phase),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                presentation::cell_color(d.cell(id).unwrap()),
+                presentation::PHASE_COLORS[phase]
+            );
+        }
+    }
+    for p in [-1., -0.5, 0., 0.5, 1.] {
+        d.edit_cell(
+            id,
+            CellEdit {
+                polarization: Some(p),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let c = d.cell(id).unwrap();
+        assert!((presentation::occupancy(c.dots[0].charge).unwrap() - (1. + p) / 2.).abs() < 1e-6);
+        assert!((presentation::occupancy(c.dots[1].charge).unwrap() - (1. - p) / 2.).abs() < 1e-6);
+    }
+    assert_eq!(presentation::occupancy(f64::NAN), None);
+}
+
+#[test]
+fn select_click_only_has_no_history() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    app.add_at(0., 0.);
+    app.editor.mark_saved();
+    let identity = app.editor.identity();
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let pos = app.layout["viewport"].center();
+    click(&mut app, &ctx, pos);
+    assert_eq!(app.editor.identity(), identity);
+    assert!(!app.editor.is_dirty());
+    app.undo();
+    assert!(app.editor.design().cells.is_empty());
+}
+
+#[test]
+fn double_click_empty_places_once_with_defaults_and_preserves_mode() {
+    for action in [Action::Select, Action::Add, Action::Delete, Action::Edit] {
+        let ctx = egui::Context::default();
+        let mut app = App::default();
+        app.set_action(action);
+        app.draft_clock = 3;
+        app.draft_function = Function::Input;
+        app.draft_label = "quick".into();
+        frame(&mut app, &ctx, vec![], false);
+        frame(&mut app, &ctx, vec![], false);
+        let pos = app.layout["viewport"].center() + Vec2::new(13., 11.);
+        let expected = app
+            .grid()
+            .snap(
+                app.camera.world(app.layout["viewport"], pos).0,
+                app.camera.world(app.layout["viewport"], pos).1,
+            )
+            .unwrap();
+        click(&mut app, &ctx, pos);
+        click(&mut app, &ctx, pos);
+        assert_eq!(app.editor.design().cells.len(), 1, "{action:?}");
+        let cell = &app.editor.design().cells[0];
+        assert_eq!((cell.x, cell.y), expected);
+        assert_eq!(cell.clock, 3);
+        assert_eq!(cell.function, Function::Input);
+        assert_eq!(cell.label, "quick");
+        assert_eq!(app.action, action);
+        assert_eq!(app.editor.tool(), action.tool());
+        app.undo();
+        assert!(app.editor.design().cells.is_empty());
+        assert!(!app.editor.can_undo());
+    }
+}
+
+#[test]
+fn double_click_existing_never_adds_even_after_delete() {
+    for action in [Action::Select, Action::Add, Action::Delete, Action::Edit] {
+        let ctx = egui::Context::default();
+        let mut app = App::default();
+        app.add_at(0., 0.);
+        app.set_action(action);
+        frame(&mut app, &ctx, vec![], false);
+        frame(&mut app, &ctx, vec![], false);
+        let pos = app.layout["viewport"].center();
+        click(&mut app, &ctx, pos);
+        let identity = app.editor.identity();
+        click(&mut app, &ctx, pos);
+        assert_eq!(app.editor.identity(), identity, "{action:?}");
+        assert_eq!(
+            app.editor.design().cells.len(),
+            usize::from(action != Action::Delete)
+        );
+    }
+}
+
+#[test]
+fn double_click_busy_or_outside_does_not_add() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let outside = app.layout["simulation"].right_bottom() - Vec2::splat(10.);
+    click(&mut app, &ctx, outside);
+    click(&mut app, &ctx, outside);
+    assert!(app.editor.design().cells.is_empty());
+    let (_tx, rx) = mpsc::channel();
+    app.job = Some(Job {
+        key: app.run_key(),
+        rx,
+        cancel: Arc::new(AtomicBool::new(false)),
+        progress: Arc::new(AtomicU32::new(0)),
+    });
+    let pos = app.layout["viewport"].center();
+    click(&mut app, &ctx, pos);
+    click(&mut app, &ctx, pos);
+    assert!(app.editor.design().cells.is_empty());
+}
+
+#[test]
+fn double_click_hidden_cell_or_snapped_overlap_is_atomic() {
+    for hidden in [false, true] {
+        let ctx = egui::Context::default();
+        let mut app = App::default();
+        app.add_at(0., 0.);
+        app.editor.mark_saved();
+        app.show_layers[0] = !hidden;
+        frame(&mut app, &ctx, vec![], false);
+        frame(&mut app, &ctx, vec![], false);
+        // Just beyond the 18 nm cell body, but snaps onto its occupied center.
+        let offset = if hidden { 0. } else { 19. };
+        let pos = app.layout["viewport"].center() + Vec2::new(offset, 0.);
+        let identity = app.editor.identity();
+        click(&mut app, &ctx, pos);
+        click(&mut app, &ctx, pos);
+        assert_eq!(app.editor.design().cells.len(), 1);
+        assert_eq!(app.editor.identity(), identity);
+        assert!(!app.editor.is_dirty());
+        app.undo();
+        assert!(app.editor.design().cells.is_empty());
+    }
+}

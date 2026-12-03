@@ -1,0 +1,118 @@
+# QCADesigner-RS — 0.1.0-alpha.1
+
+Experimental native Rust migration of [QCADesigner-E, fix-build-and-dialog](https://github.com/mteXD/QCADesigner-E/tree/fix-build-and-dialog). This is a new implementation, not a replacement of the original repository and not yet a scientifically validated simulator. Do not use it for published numerical results until the regression protocol below passes.
+
+## Build and run
+
+Install a recent stable Rust toolchain and Cargo. On Arch Linux, `sudo pacman -S rust` is sufficient for the core. On Linux, the desktop additionally needs the usual OpenGL/X11 or Wayland runtime libraries; `rfd` uses a native/portal file picker. Install the appropriate desktop portal if dialogs fail.
+
+```sh
+cargo test
+cargo run --bin qca -- inspect examples/wire.qca
+cargo run --release --bin qca -- simulate examples/wire.qca --samples 256 --output traces.csv
+cargo run --release --features gui --bin qca-gui -- examples/wire.qca
+```
+
+With [just](https://just.systems) installed, `just` or `just run` launches the desktop
+with the example wire circuit. Use `just run circuit.qca` to open another circuit,
+or `just cli inspect examples/wire.qca` to run the CLI. Recipes are defined in the
+[justfile](justfile).
+
+The core library and CLI have no third-party runtime dependencies. GUI dependencies are optional. Core, release, CLI and GUI compilation/tests have now been exercised; see [validation results and limitations](ROADMAP.md). Interactive desktop behavior still needs manual testing.
+
+## Current scope
+
+- QCADesigner 2.x text-file parsing, four-dot cell geometry, clock zones, cell roles, labels, and cell-layer positions. Unknown records (including buses, substrate and standalone drawing objects) are preserved in the original text. Movement changes coordinates in the cell block, its dots, bounding boxes and attached label. LF/CRLF endings and opaque nested records are preserved by tested roundtrips/edits; non-UTF-8 files are not supported. Cell IDs are stable within an editor session, including structural edits and history, but are reassigned from serialized order on reload (see below).
+- Native bistable model: electrostatic kink energies, four-phase clamped cosine clocks, exhaustive and explicit vector input sequences, seeded update-order randomization, iteration limits, CSV traces and convergence diagnostics.
+- Desktop: new/open/save/save-as with discard confirmation, selection, cell placement/deletion, snapped drag/numeric movement, role/clock/label/fixed-polarization editing, cell/layer display, undo/redo, camera scrolling/zoom and panning, integrated settings, background simulation, cancel, waveform preview and CSV export.
+- CLI: inspect, move, simulate, bounded single-cell displacement sweep with explicit truth table and sample timing, streamed results.
+- Unsupported: coherence vector, energy dissipation, copy/paste, rotation, bus editing, layer creation/reordering, GUI vector editing, full legacy graph import/export, printing, configurable shortcuts, persistent IDs across save/reload, parallel/resumable sweeps and complete scientific parity. No placeholder engine silently falls back to bistable.
+
+## Editor APIs and legacy behavior
+
+- [`Design`](src/legacy.rs:399) supplies empty documents, insertion/deletion, cell property edits, substrate-grid extraction and atomic group translation. [`Editor`](src/editor.rs:88) adds selection, tools, transactional history, drag previews and savepoints. [`Design::cell_index()`](src/legacy.rs:404) maps a session cell ID to the current simulation-vector index: IDs must not be used as vector offsets after structural edits. Fresh IDs are not reused after undo/branching in an editor session. Reload assigns IDs from file order; external truth-table headers must be reviewed after structural edits and reload.
+- [`Design::move_cell()`](src/legacy.rs:292) remains a permissive research displacement API. Editor group moves/placement reject interior rectangle overlap on the same cell layer; touching edges and cross-layer overlap are allowed. Loading does not globally reject existing overlaps. This is not a general rotated-cell collision system.
+- Legacy bus records are preserved, but insertion, nonempty deletion and role changes are rejected when buses are present, rather than silently remapping upstream I/O indices. Movement, clock/label edits and permitted fixed-polarization edits do not change bus membership. Upstream serializes index lists in [`design_bus_layout_serialize()`](reference/QCADesigner-E/QCADesignerE/src/design.c:788); preserving opaque text is not bus-aware editing or simulated bus-order parity.
+- Grid snapping uses each substrate's bounding-box origin and saved spacing, not its center. Multiple grids can be selected; without a substrate the GUI uses origin (0,0), spacing 20 nm. Invalid grids reject document replacement atomically. [`Grid::snap()`](src/editor.rs:41) follows upstream [`qcad_substrate_snap_point()`](reference/QCADesigner-E/QCADesignerE/src/objects/QCADSubstrate.c:190) and [`NINT`](reference/QCADesigner-E/QCADesignerE/src/objects/object_helpers.h:41): half ties go away from zero relative to origin, including negative ties. Coordinates outside the supported legacy integer range are rejected. Group moves snap the anchor while retaining relative offsets; grid changes are UI state, not serialized substrate edits.
+- Upstream defaults are **18 × 18 nm cells and 5 nm dots**, verified in [`QCADCell.c`](reference/QCADesigner-E/QCADesignerE/src/objects/QCADCell.c:327). A newly created upstream design explicitly uses **20 nm substrate spacing** in [`design_new()`](reference/QCADesigner-E/QCADesignerE/src/design.c:112), yielding a derived **2 nm edge gap** for adjacent unrotated 18 nm cells. This is not a universal physical gap requirement: the substrate object's standalone initializer uses 10 nm in [`QCADSubstrate.c`](reference/QCADesigner-E/QCADesignerE/src/objects/QCADSubstrate.c:137), and files can specify other spacing. The Rust empty document is a minimal cell-layer document, not a clone of all upstream default drawing/substrate layers.
+- Dot occupancy is rendered from saved dot charge as filled diameter fraction charge/QCHARGE, matching [`QCADCell.c`](reference/QCADesigner-E/QCADesignerE/src/objects/QCADCell.c:1053). Zero is unfilled; fractional charges are fractional fills; invalid/nonphysical charge is unknown/unfilled, never an invented binary electron. Clock-zone color is independent of role; role text and labels are separate. The canvas shows saved geometry/charge, **not animated simulation polarization**. Tests inspect emitted paint shapes as well as occupancy calculations.
+- Transactions are atomic; rejected/no-op commands do not create history or dirty the document. A drag previews separately and commits as one undo step; Escape cancels it. Savepoints change only after successful saves; undo to a saved identity clears dirty state, redo restores it. Undo restores document identity; separate sessions have unique identities. Simulation acceptance also keys every configuration field, engine and cancellation generation, rejecting stale/completed cancelled workers. Selection/camera changes do not dirty the document.
+
+These APIs and headless GUI tests are implemented, but this alpha does not promise a stable public API or complete upstream CAD parity. The GUI baseline was exercised **after the editor backend was already implemented**; it is not an untouched-original baseline comparison.
+
+## Viewport controls
+
+**Select also moves:** click a visible cell to select it (Shift toggles selection), then drag to move the selection on the current grid. There is no separate Move tool. A click without dragging creates no edit history; one completed drag is one undo step, and Escape cancels the preview.
+
+Double-click empty viewport space to add one snapped cell with the current layer, role, phase, label and polarization defaults, without changing tools. This works in Select, Add, Delete and Edit. Both clicks must target empty visible space; the second click is consumed rather than dispatched to the tool. Add may already place the cell on the first click and never duplicates it. Existing-cell double-clicks never add: ordinary first-click behavior remains (including deletion in Delete), but the second click does not recreate/delete/move a cell. Hidden cells are not hit-tested, but same-layer overlap protection still applies, including after snapping. Simulation-busy, outside-viewport, Space-pan and Escape gestures do not quick-place cells.
+
+While the pointer is in the viewport (and a text field is not active): Ctrl+plus / Ctrl+equals and Ctrl+minus zoom, Ctrl+0 resets to 2 logical pixels/nm (100%), Ctrl+wheel zooms at pointer, wheel pans vertically, Shift+wheel pans horizontally, middle-button drag or Space+left drag pans, arrows pan continuously (Shift faster), Home fits visible circuit, F fits selection, Esc cancels a drag or clears selection. Trackpad zoom uses egui's zoom gesture. Zoom changes only the camera, not menu/ribbon fonts, global UI scale or simulation-panel layout; headless event tests cover keyboard scope, text-field focus, reset and coordinate anchoring. The simulation side panel contains the engine selector and inline expandable advanced controls; no nested engine dialogs. Coherence engines are labeled as unavailable. File/View menus and edit-ribbon actions retain the simulation/results panel.
+
+## Final verification and desktop limitations
+
+See [exact commands and counts](ROADMAP.md#final-independent-verification-2026-11-12): core debug/release each passed 27 tests; GUI-feature debug/release each passed 39 (the same 27 plus 12 headless GUI tests). All four all-target Clippy configurations passed with warnings denied. Six Python tests and all eight portable C cases passed. CI includes GUI release tests and debug/release Clippy; hosted CI execution is not claimed here.
+
+The article [DOI 10.1155/je/9541510](https://onlinelibrary.wiley.com/doi/10.1155/je/9541510) was actually requested on 2026-11-12 using curl with redirects and a 60-second timeout. It returned HTTP **403**, Cloudflare challenge HTML, not article contents. Availability from this environment was blocked; no article-derived geometry or scientific claims were verified. The defaults above are C-source evidence only.
+
+Native desktop rendering, real file/discard dialogs, portal availability, OS close behavior, keyboard-layout differences, real mouse/trackpad gestures, X11/Wayland integration and fractional/multi-monitor DPI remain manual acceptance work. Synthetic egui frames and paint-shape assertions do not validate GPU output, window-manager behavior or physical display scaling. Camera 100% is logical pixels/nm, not physical nanometers. GUI simulations are exhaustive-input bistable runs; vector-table editing, animated charge traces and complete CAD workflows remain gaps.
+
+## Research workflow
+
+```sh
+cargo run --bin qca -- inspect examples/wire.qca
+cargo run --bin qca -- move examples/wire.qca --cell c0002 --dx 0.5 --dy 0 --output moved.qca
+cargo run --release --bin qca -- experiment examples/wire.qca \
+  --cells c0002 --radius 1 --step 0.5 --max-cases 100 \
+  --truth-table examples/wire-truth.csv --cycles 2 --phase 0.5 \
+  --samples 256 --output experiment.csv
+```
+
+The included wire and truth table are **synthetic fixtures**, not upstream examples. Replace them with your circuit and experimentally validated timing. The example tests a single input and output. The header must list each input and output cell ID exactly once; column order is arbitrary; values are 0/1 (or -1/+1). A sweep moves one selected cell at a time on a Cartesian grid clipped to the requested radius, checking the intact circuit first. The final clock cycle of each input row is sampled at the explicitly specified phase (0 = cycle start, 0.5 = halfway). Clock zone offsets mean you must choose a phase appropriate for your output cells; a single shared phase may be insufficient for outputs in different clock zones. This is not a general sequential-circuit verifier. It does not infer latency. `--cycles` must be chosen to allow settling. Output polarization must exceed the positive/negative threshold (default 0.5); unconverged samples fail the experiment. Sweeps are sequential, bounded by `--max-cases`, and flush rows as they finish. CLI output files must not already exist, to prevent accidental replacement of the source circuit or previous results. Interrupting leaves partial CSV results; resumption is not implemented. Use `--help` for options. `--truth-table` on `simulate` sets explicit input rows but does not perform verification.
+
+## Scientific provenance and deviations
+
+The implementation follows the branch's `QCADesignerE/src/bistable_simulation.c`, `simulation.c`, `global_consts.h`, `objects/QCADCell.c`, `objects/QCADDesignObject.c`, `objects/QCADLayer.c`, and `design.c`. Original copyrights: Konrad Walus (2002), Gabriel Schulhof, and other QCADesigner / QCADesigner-E contributors. See the upstream repository for original notices and history. Distributed under GPL-3.0-or-later; LICENSE included.
+
+The equations/defaults are translated into Rust, not generated by an automated C translator. The solver uses the upstream physical constants, dot charge parity, strict 3D center radius, inter-layer distance, fixed-cell polarization, clamp, and saturation thresholds. Important known differences:
+
+1. Original C replaces the `stable` flag each time it updates a cell; this can stop after the last cell is stable even if previous cells are not. Default Rust mode accumulates stability across the whole circuit. `--legacy-convergence true` reproduces the flag overwrite for comparison.
+2. Seeded SplitMix64 replaces C `rand()`. The original performs an initial shuffle even when randomization is disabled; Rust skips all randomization when requested. The reference harness guards that initial shuffle only in checked generated source copies. Matched deterministic runs now agree within the documented tolerances; randomized C/Rust parity is not claimed. Neighbor accumulation order may differ.
+3. Exhaustive input clock frequency and input sin formula follow upstream; explicit vector mode supports all input columns active and a configurable number of cycles per row. Exhaustive simulation rejects designs with buses, since legacy master-bit bus ordering has not been implemented. Vector mode uses IDs instead. Bus metadata remains intact in saved files.
+4. No claim of parity in cell modes, trace ordering, malformed/older files, complex designs or physical behavior. No in-process parallelization. Pairwise neighbor construction is O(N²). Coincident dot coordinates are errors, not ignored. The GUI does not render all original object types.
+5. Eight deterministic C/Rust circuit/mode cases now pass automated regression. These cover only a bounded single-layer bistable subset, not general scientific validation. Historical randomized demultiplexer exports remain separate Rust-only baselines.
+
+## Automated bistable numerical regression
+
+The headless harness compiles the **actual upstream parser, object model and bistable engine**, not a second implementation of the equations. Wire, inverter, majority and demultiplexer references retain separate legacy and corrected-convergence results. The original submodule and historical root CSVs are never patched or overwritten. See [reference reproduction, provenance and generated-copy patch details](tests/reference/README.md).
+
+```sh
+git submodule update --init --recursive
+# Debian/Ubuntu C-reference prerequisites:
+sudo apt-get install build-essential pkg-config libglib2.0-dev
+cargo test --all-targets
+cargo test --release --all-targets
+python3 -m unittest discover -s tools/reference -p 'test_*.py' -v
+python3 tools/reference/regenerate.py --check
+# Different compiler/libm: numerical comparison, still byte-repeatable per host:
+python3 tools/reference/regenerate.py --portable-check
+# Deliberately replace C references/provenance only after reviewing differences:
+python3 tools/reference/regenerate.py
+```
+
+The [reusable comparator](src/regression.rs) aligns by column ID, requires identical sample counts/schema and contiguous zero-based sample indices, and rejects malformed, empty, duplicate and non-finite data. It reports category, failure count, worst sample/column, maximum absolute error and first mismatch with expected/actual values and allowed error. It supports explicit sample selections and caller-configurable absolute/relative tolerances; the acceptance rule is absolute error ≤ absolute tolerance + relative tolerance × absolute reference value. No interpolation, time shifting, missing-column skipping or silent resampling is performed.
+
+The [numerical tests](tests/numerical.rs) compare input vectors exactly; clocks use 1e-32 J absolute plus 1e-12 relative tolerance; full output and settled polarization use 1e-10 absolute plus 1e-10 relative tolerance. These are independent of the engine's 0.001 convergence criterion. Settled samples are selected separately for each output at the end of each low-clock hold plateau (excluding sample zero and the incomplete final plateau). This tests numerical settled parity, not inferred logical latency. The three small fixtures additionally check wire/inverter/majority logic at these hold samples with a 0.5 polarization threshold. Full-waveform comparison includes startup and transitions. Negative tests exercise schema, sample, non-finite, selection and tolerance failures. All eight deterministic Rust cases report zero unconverged samples and are seed-independent with randomization disabled.
+
+Historical root demultiplexer results reproduce with default configuration, seed 42 and randomization enabled: exhaustive corrected/legacy at 12800 samples, and explicit truth rows with four cycles per row for the vector export. They are tested independently and are **not upstream C evidence**. The historical corrected exhaustive run reports one iteration-limited sample at the default 100-iteration cap; increasing only the cap to 1000 resolves the diagnostic. The test preserves that limitation rather than changing the scientific equations. Explicit vectors check the scheduled inputs. **The supplied demux truth table is not satisfied by its historical waveform**: at phase 0.5 outputs are released (small polarization); at output hold phase 0.375, row (1,0) still has negative c0004 where the truth table expects positive. Tests require verification to reject these cases. Circuit truth/timing and explicit-vector C parity need further investigation before functional claims; numerical reproduction is not truth-table validation.
+
+Observed matching C/Rust output errors are below 1.5e-13; clock errors are below 8e-35 J. Large legacy/corrected differences (up to 0.234 polarization in demux) are caused by upstream's per-cell stability overwrite, isolated by a single checked generated-copy change. No physical equations were changed. CI rebuilds C references with portable numerical checking, verifies same-host repeated/seed-independent bytes, and runs debug/release Rust regressions. Strict byte/provenance checking remains available on the recorded toolchain.
+
+## Acceptance plan before research use
+
+1. Build and test this code; fix any compilation or dependency issues.
+2. Clone the original branch separately and follow its build instructions. Use the original GUI/batch tooling to produce trace fixtures for wire, inverter, majority gate, crossings, multilayer and your research circuits. Keep exact circuit/options, input vector ordering and sample counts.
+3. Run the Rust simulator with identical inputs and configuration. Start with nonrandomized runs and legacy convergence for diagnostic comparison; account for original initial shuffle. Compare full input/output and clock traces with documented absolute/relative tolerances; compare convergence and classification across multiple seeds. Do not tune tolerances merely to hide differences.
+4. Test roundtrip with genuine upstream .qca fixtures, opening moved files in the original UI; verify buses, attached labels, dot coordinates and multilayer geometry. Test GUI shortcuts on X11 and Wayland.
+5. Only under a separately approved validation protocol, implement and independently validate coherence and energy engines against published energy examples; verify integration details and output units. Add explicit versioned simulation presets, extend the existing transactional editor command model to remaining CAD operations, then complete graphical/legacy functionality. Add configurable input ordering, parallel bounded experiments, checkpointing and packaging.
+
+The alpha intentionally prioritizes a working implementation path over a complete rewrite. Full parity requires additional engineering and reference validation.

@@ -1,0 +1,669 @@
+//! QCADesigner 2.x text format. Original lines are retained, including unknown objects.
+use crate::Result;
+use std::{fs, path::Path};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Function {
+    Normal,
+    Input,
+    Output,
+    Fixed,
+}
+#[derive(Debug, Clone, Copy)]
+pub struct Dot {
+    pub x: f64,
+    pub y: f64,
+    pub diameter: f64,
+    pub charge: f64,
+}
+#[derive(Debug, Clone)]
+pub struct Cell {
+    pub id: usize,
+    pub layer: usize,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub clock: usize,
+    pub function: Function,
+    pub label: String,
+    pub dots: [Dot; 4],
+    pub mode: String,
+    range: std::ops::Range<usize>,
+}
+#[derive(Debug, Clone)]
+pub struct Layer {
+    pub name: String,
+    pub status: u32,
+}
+#[derive(Debug, Clone)]
+pub struct Design {
+    pub cells: Vec<Cell>,
+    pub layers: Vec<Layer>,
+    lines: Vec<String>,
+    pub has_buses: bool,
+    newline: String,
+    endings: Vec<String>,
+    next_id: usize,
+    layer_ranges: Vec<std::ops::Range<usize>>,
+}
+
+fn field<'a>(lines: &'a [String], key: &str) -> Option<&'a str> {
+    lines.iter().find_map(|l| {
+        let (k, v) = l.trim().split_once('=')?;
+        (k == key).then_some(v)
+    })
+}
+fn number(lines: &[String], key: &str) -> Result<f64> {
+    let s = field(lines, key).ok_or_else(|| format!("missing {key}"))?;
+    let n = s
+        .parse::<f64>()
+        .map_err(|_| format!("invalid {key}: {s}"))?;
+    if n.is_finite() {
+        Ok(n)
+    } else {
+        Err(format!("non-finite {key}"))
+    }
+}
+fn end(lines: &[String], start: usize, tag: &str) -> Result<usize> {
+    let closing = format!("[#TYPE:{tag}]");
+    (start + 1..lines.len())
+        .find(|&i| lines[i].trim() == closing.as_str())
+        .ok_or_else(|| format!("unclosed {tag} at line {}", start + 1))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CellScope {
+    Properties,
+    Geometry,
+    Dot,
+    Label,
+}
+
+// Only known, direct child records are writable. Future nested objects are opaque,
+// even when they use familiar field names such as x, charge or psz.
+fn cell_fields(lines: &[String], range: std::ops::Range<usize>) -> Vec<(usize, CellScope)> {
+    let mut stack = Vec::new();
+    let mut result = Vec::new();
+    for i in range {
+        let line = lines[i].trim();
+        if let Some(tag) = line
+            .strip_prefix("[TYPE:")
+            .and_then(|s| s.strip_suffix(']'))
+        {
+            stack.push(tag);
+        } else if line.starts_with("[#TYPE:") {
+            stack.pop();
+        } else {
+            let scope = match stack.as_slice() {
+                ["QCADCell"] => Some(CellScope::Properties),
+                ["QCADCell", "QCADDesignObject"]
+                | ["QCADCell", "QCADLabel", "QCADDesignObject"] => Some(CellScope::Geometry),
+                ["QCADCell", "CELL_DOT"] => Some(CellScope::Dot),
+                ["QCADCell", "QCADLabel"] => Some(CellScope::Label),
+                _ => None,
+            };
+            if let Some(scope) = scope {
+                result.push((i, scope));
+            }
+        }
+    }
+    result
+}
+fn parse_cell(
+    lines: &[String],
+    start: usize,
+    stop: usize,
+    layer: usize,
+    id: usize,
+) -> Result<Cell> {
+    let body = &lines[start + 1..stop];
+    let p = body
+        .iter()
+        .position(|l| l.trim() == "[TYPE:QCADDesignObject]")
+        .ok_or("missing cell geometry")?;
+    let q = end(body, p, "QCADDesignObject")?;
+    let geo = &body[p + 1..q];
+    let width = number(body, "cell_options.cxCell")?;
+    let height = number(body, "cell_options.cyCell")?;
+    if width <= 0.0 || height <= 0.0 {
+        return Err("nonpositive cell size".into());
+    }
+    let clock = number(body, "cell_options.clock")?;
+    if !(0.0..=3.0).contains(&clock) || clock.fract() != 0.0 {
+        return Err("clock must be 0–3".into());
+    }
+    let function = match field(body, "cell_function").unwrap_or("") {
+        "QCAD_CELL_NORMAL" => Function::Normal,
+        "QCAD_CELL_INPUT" => Function::Input,
+        "QCAD_CELL_OUTPUT" => Function::Output,
+        "QCAD_CELL_FIXED" => Function::Fixed,
+        other => return Err(format!("unknown cell function {other}")),
+    };
+    let mut dots = Vec::new();
+    let mut label = field(body, "label").unwrap_or("").to_owned();
+    let mut i = q + 1;
+    while i < body.len() {
+        match body[i].trim() {
+            "[TYPE:CELL_DOT]" => {
+                let e = end(body, i, "CELL_DOT")?;
+                let d = &body[i + 1..e];
+                let diameter = number(d, "diameter")?;
+                if diameter <= 0.0 {
+                    return Err("nonpositive dot diameter".into());
+                }
+                dots.push(Dot {
+                    x: number(d, "x")?,
+                    y: number(d, "y")?,
+                    diameter,
+                    charge: number(d, "charge")?,
+                });
+                i = e;
+            }
+            "[TYPE:QCADLabel]" => {
+                let e = end(body, i, "QCADLabel")?;
+                label = field(&body[i + 1..e], "psz").unwrap_or("").to_owned();
+                i = e;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if number(body, "number_of_dots")? != 4.0 {
+        return Err("only four-dot cells are supported".into());
+    }
+    Ok(Cell {
+        id,
+        layer,
+        x: number(geo, "x")?,
+        y: number(geo, "y")?,
+        width,
+        height,
+        clock: clock as usize,
+        function,
+        label,
+        dots: dots
+            .try_into()
+            .map_err(|_| "expected four serialized dots")?,
+        mode: field(body, "cell_options.mode").unwrap_or("").to_owned(),
+        range: start..stop + 1,
+    })
+}
+impl Design {
+    pub fn load(path: impl AsRef<Path>) -> Result<Self> {
+        Self::parse(&fs::read_to_string(path).map_err(|e| e.to_string())?)
+    }
+    pub fn parse(text: &str) -> Result<Self> {
+        let mut lines = Vec::new();
+        let mut endings = Vec::new();
+        for line in text.split_inclusive('\n') {
+            let (body, ending) = if let Some(body) = line.strip_suffix("\r\n") {
+                (body, "\r\n")
+            } else if let Some(body) = line.strip_suffix('\n') {
+                (body, "\n")
+            } else {
+                (line, "")
+            };
+            lines.push(body.to_owned());
+            endings.push(ending.to_owned());
+        }
+        let version = number(&lines, "qcadesigner_version")?;
+        if !(2.0..3.0).contains(&version) {
+            return Err(format!("unsupported QCA version {version}; expected 2.x"));
+        }
+        let begin = lines
+            .iter()
+            .position(|l| l.trim() == "[TYPE:DESIGN]")
+            .ok_or("missing design")?;
+        let stop = end(&lines, begin, "DESIGN")?;
+        let mut cells = Vec::new();
+        let mut layers = Vec::new();
+        let mut layer_ranges = Vec::new();
+        let mut i = begin + 1;
+        while i < stop {
+            if lines[i].trim() == "[TYPE:QCADLayer]" {
+                let e = end(&lines, i, "QCADLayer")?;
+                if e >= stop {
+                    return Err("layer extends beyond design".into());
+                }
+                let block = &lines[i + 1..e];
+                if field(block, "type") == Some("1") {
+                    let layer = layers.len();
+                    layer_ranges.push(i..e + 1);
+                    layers.push(Layer {
+                        name: field(block, "pszDescription")
+                            .unwrap_or("Cell layer")
+                            .to_owned(),
+                        status: field(block, "status")
+                            .unwrap_or("0")
+                            .parse()
+                            .map_err(|_| "invalid layer status")?,
+                    });
+                    let mut j = i + 1;
+                    while j < e {
+                        if lines[j].trim() == "[TYPE:QCADCell]" {
+                            let k = end(&lines, j, "QCADCell")?;
+                            if k >= e {
+                                return Err("cell extends beyond layer".into());
+                            }
+                            cells.push(
+                                parse_cell(&lines, j, k, layer, cells.len() + 1)
+                                    .map_err(|err| format!("cell at line {}: {err}", j + 1))?,
+                            );
+                            j = k;
+                        }
+                        j += 1;
+                    }
+                }
+                i = e;
+            }
+            i += 1;
+        }
+        let has_buses = lines.iter().any(|l| l.trim() == "[TYPE:BUS]");
+        Ok(Self {
+            next_id: cells.len() + 1,
+            cells,
+            layers,
+            lines,
+            has_buses,
+            newline: if text.contains("\r\n") { "\r\n" } else { "\n" }.into(),
+            endings,
+            layer_ranges,
+        })
+    }
+    pub fn cell(&self, id: usize) -> Result<&Cell> {
+        self.cells
+            .iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| format!("unknown cell c{id:04}"))
+    }
+    pub fn text(&self) -> String {
+        let mut s = String::new();
+        for (line, ending) in self.lines.iter().zip(&self.endings) {
+            s.push_str(line);
+            s.push_str(ending);
+        }
+        s
+    }
+    pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
+        fs::write(path, self.text()).map_err(|e| e.to_string())
+    }
+    /// Moves cell, dot and label geometry together; retains all other serialized fields.
+    pub fn move_cell(&mut self, id: usize, dx: f64, dy: f64) -> Result<()> {
+        if !dx.is_finite() || !dy.is_finite() {
+            return Err("non-finite displacement".into());
+        }
+        if dx == 0.0 && dy == 0.0 {
+            self.cell(id)?;
+            return Ok(());
+        }
+        let range = self.cell(id)?.range.clone();
+        let mut replacements = Vec::new();
+        for (i, scope) in cell_fields(&self.lines, range) {
+            if !matches!(scope, CellScope::Geometry | CellScope::Dot) {
+                continue;
+            }
+            let Some((key, value)) = self.lines[i].trim().split_once('=') else {
+                continue;
+            };
+            let delta = match key {
+                "x" | "xTop" | "xBot" | "bounding_box.xWorld" => dx,
+                "y" | "yTop" | "yBot" | "bounding_box.yWorld" => dy,
+                _ => continue,
+            };
+            let n = value
+                .parse::<f64>()
+                .map_err(|_| format!("invalid coordinate at line {}", i + 1))?
+                + delta;
+            if !n.is_finite() {
+                return Err("coordinate overflow".into());
+            }
+            if delta != 0.0 {
+                // Keep the existing movement serialization for CLI compatibility,
+                // but do not round tiny coordinates to zero or lose f64 precision.
+                let fixed = format!("{n:.15}");
+                let value = if fixed.parse::<f64>() == Ok(n) {
+                    fixed
+                } else {
+                    n.to_string()
+                };
+                replacements.push((i, format!("{key}={value}")));
+            }
+        }
+        let mut lines = self.lines.clone();
+        for (i, value) in replacements {
+            lines[i] = value;
+        }
+        let candidate = parse_cell(
+            &lines,
+            self.cell(id)?.range.start,
+            self.cell(id)?.range.end - 1,
+            self.cell(id)?.layer,
+            id,
+        )?;
+        self.lines = lines;
+        let index = self.cell_index(id)?;
+        self.cells[index] = candidate;
+        Ok(())
+    }
+    pub fn io(&self, function: Function) -> Vec<usize> {
+        self.cells
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| (c.function == function).then_some(i))
+            .collect()
+    }
+}
+impl Cell {
+    pub fn identifier(&self) -> String {
+        format!("c{:04}", self.id)
+    }
+}
+
+/// Partial property update. Labels are single-line legacy text, not markup.
+#[derive(Debug, Clone, Default)]
+pub struct CellEdit {
+    pub clock: Option<usize>,
+    pub function: Option<Function>,
+    pub polarization: Option<f64>,
+    pub label: Option<String>,
+}
+
+/// New standard four-dot cell; geometry is in legacy world units (nm).
+#[derive(Debug, Clone)]
+pub struct NewCell {
+    pub layer: usize,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub dot_diameter: f64,
+    pub properties: CellEdit,
+}
+impl NewCell {
+    pub fn at(layer: usize, x: f64, y: f64) -> Self {
+        Self {
+            layer,
+            x,
+            y,
+            width: 18.,
+            height: 18.,
+            dot_diameter: 5.,
+            properties: CellEdit::default(),
+        }
+    }
+}
+
+impl Design {
+    /// A valid empty legacy document with one editable cell layer.
+    pub fn empty() -> Self {
+        Self::parse("[VERSION]\nqcadesigner_version=2.000000\n[#VERSION]\n[TYPE:DESIGN]\n[TYPE:QCADLayer]\ntype=1\nstatus=0\npszDescription=Main Cell Layer\n[#TYPE:QCADLayer]\n[#TYPE:DESIGN]\n").expect("built-in empty document")
+    }
+
+    /// Explicit session-ID to simulation/serialized-vector index mapping.
+    pub fn cell_index(&self, id: usize) -> Result<usize> {
+        self.cells
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or_else(|| format!("unknown cell c{id:04}"))
+    }
+
+    pub(crate) fn reserve_ids_from(&mut self, next: usize) {
+        self.next_id = self.next_id.max(next);
+    }
+    pub(crate) fn next_id(&self) -> usize {
+        self.next_id
+    }
+
+    // Reparse after a structural splice, assigning IDs explicitly in serialized order.
+    fn rebuild(&mut self, ids: &[usize]) -> Result<()> {
+        let mut candidate = Self::parse(&self.text())?;
+        if candidate.cells.len() != ids.len() {
+            return Err("cell mapping mismatch".into());
+        }
+        for (cell, id) in candidate.cells.iter_mut().zip(ids) {
+            cell.id = *id;
+        }
+        candidate.next_id = self.next_id;
+        *self = candidate;
+        Ok(())
+    }
+
+    fn structural_guard(&self) -> Result<()> {
+        if self.has_buses {
+            Err("structural and role edits are unsafe with legacy buses".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Rejects interior overlap of affected cells on the same cell layer. Touching edges are legal.
+    pub fn validate_placement(&self, ids: &[usize]) -> Result<()> {
+        for id in ids {
+            let a = self.cell(*id)?;
+            for b in &self.cells {
+                if a.id != b.id
+                    && a.layer == b.layer
+                    && (a.x - b.x).abs() < (a.width + b.width) / 2.
+                    && (a.y - b.y).abs() < (a.height + b.height) / 2.
+                {
+                    return Err(format!(
+                        "cells {} and {} overlap",
+                        a.identifier(),
+                        b.identifier()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Atomic group translation, unlike the permissive research displacement API `move_cell`.
+    pub fn translate_cells(&mut self, ids: &[usize], dx: f64, dy: f64) -> Result<()> {
+        if !dx.is_finite() || !dy.is_finite() {
+            return Err("non-finite displacement".into());
+        }
+        let mut candidate = self.clone();
+        let unique: std::collections::BTreeSet<_> = ids.iter().copied().collect();
+        for id in unique {
+            candidate.move_cell(id, dx, dy)?;
+        }
+        candidate.validate_placement(ids)?;
+        *self = candidate;
+        Ok(())
+    }
+
+    pub fn delete_cells(&mut self, ids: &[usize]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.structural_guard()?;
+        let mut ranges = Vec::new();
+        for id in ids {
+            ranges.push(self.cell(*id)?.range.clone());
+        }
+        ranges.sort_by_key(|r| r.start);
+        ranges.dedup();
+        let remaining: Vec<_> = self
+            .cells
+            .iter()
+            .filter(|c| !ids.contains(&c.id))
+            .map(|c| c.id)
+            .collect();
+        let mut candidate = self.clone();
+        for range in ranges.into_iter().rev() {
+            candidate.lines.drain(range.clone());
+            candidate.endings.drain(range);
+        }
+        candidate.rebuild(&remaining)?;
+        *self = candidate;
+        Ok(())
+    }
+
+    /// Insert a standard cell without normalizing unrelated legacy records.
+    pub fn add_cell(&mut self, new: NewCell) -> Result<usize> {
+        self.structural_guard()?;
+        let range = self
+            .layer_ranges
+            .get(new.layer)
+            .ok_or("unknown cell layer")?;
+        if ![new.x, new.y, new.width, new.height, new.dot_diameter]
+            .iter()
+            .all(|n| n.is_finite())
+            || new.width <= 0.
+            || new.height <= 0.
+            || new.dot_diameter <= 0.
+            || new.dot_diameter > new.width.min(new.height) / 2.
+            || ![(new.x, new.width), (new.y, new.height)]
+                .iter()
+                .all(|(center, size)| {
+                    let lo = center - size / 2.;
+                    let hi = center + size / 2.;
+                    lo.is_finite() && hi.is_finite() && lo < *center && hi > *center
+                })
+        {
+            return Err("invalid new cell geometry".into());
+        }
+        let mut block = format!("[TYPE:QCADCell]\n[TYPE:QCADDesignObject]\nx={}\ny={}\nbSelected=FALSE\nclr.red=0\nclr.green=65535\nclr.blue=0\nbounding_box.xWorld={}\nbounding_box.yWorld={}\nbounding_box.cxWorld={}\nbounding_box.cyWorld={}\n[#TYPE:QCADDesignObject]\ncell_options.cxCell={}\ncell_options.cyCell={}\ncell_options.dot_diameter={}\ncell_options.clock=0\ncell_options.mode=QCAD_CELL_MODE_NORMAL\ncell_options.ignore_energy=FALSE\ncell_function=QCAD_CELL_NORMAL\nnumber_of_dots=4\n", new.x, new.y, new.x-new.width/2., new.y-new.height/2., new.width, new.height, new.width, new.height, new.dot_diameter);
+        for (sx, sy) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+            block.push_str(&format!("[TYPE:CELL_DOT]\nx={}\ny={}\ndiameter={}\ncharge=8.01088231e-20\nspin=0\npotential=0\n[#TYPE:CELL_DOT]\n", new.x+sx*new.width/4., new.y+sy*new.height/4., new.dot_diameter));
+        }
+        block.push_str("[#TYPE:QCADCell]\n");
+        let mut candidate = self.clone();
+        let id = candidate.next_id;
+        candidate.next_id = id.checked_add(1).ok_or("cell ID exhausted")?;
+        let insert = range.end - 1;
+        let mut ids: Vec<_> = self.cells.iter().map(|c| c.id).collect();
+        let index = self
+            .cells
+            .iter()
+            .take_while(|c| c.range.start < insert)
+            .count();
+        ids.insert(index, id);
+        let lines: Vec<_> = block.lines().map(str::to_owned).collect();
+        let endings = vec![self.newline.clone(); lines.len()];
+        candidate.lines.splice(insert..insert, lines);
+        candidate.endings.splice(insert..insert, endings);
+        candidate.rebuild(&ids)?;
+        candidate.edit_cell(id, new.properties)?;
+        candidate.validate_placement(&[id])?;
+        *self = candidate;
+        Ok(id)
+    }
+
+    pub fn edit_cell(&mut self, id: usize, edit: CellEdit) -> Result<()> {
+        let cell = self.cell(id)?;
+        if edit.clock.is_some_and(|c| c > 3) {
+            return Err("clock must be 0–3".into());
+        }
+        if edit.function.is_some_and(|f| f != cell.function) {
+            self.structural_guard()?;
+        }
+        let function = edit.function.unwrap_or(cell.function);
+        if let Some(p) = edit.polarization {
+            if !p.is_finite() || !(-1.0..=1.0).contains(&p) || function != Function::Fixed {
+                return Err(
+                    "polarization requires a fixed cell and a finite value in [-1,1]".into(),
+                );
+            }
+        }
+        if edit
+            .label
+            .as_ref()
+            .is_some_and(|s| s.contains(['\n', '\r', '\0']))
+        {
+            return Err("label must be single-line text".into());
+        }
+        let mut candidate = self.clone();
+        let range = cell.range.clone();
+        let role = match function {
+            Function::Normal => "QCAD_CELL_NORMAL",
+            Function::Input => "QCAD_CELL_INPUT",
+            Function::Output => "QCAD_CELL_OUTPUT",
+            Function::Fixed => "QCAD_CELL_FIXED",
+        };
+        let mut dot = 0;
+        for (i, scope) in cell_fields(&self.lines, range.clone()) {
+            let Some((key, _)) = self.lines[i].trim().split_once('=') else {
+                continue;
+            };
+            let value = match key {
+                "cell_options.clock" if scope == CellScope::Properties => {
+                    edit.clock.map(|v| v.to_string())
+                }
+                "cell_function" if scope == CellScope::Properties && edit.function.is_some() => {
+                    Some(role.to_owned())
+                }
+                "charge" if scope == CellScope::Dot => {
+                    let v = edit.polarization.map(|p| {
+                        // Match qcad_cell_set_polarization, including operation order.
+                        let half = 0.801088231e-19;
+                        let polarized = half * p;
+                        (if dot % 2 == 0 {
+                            polarized + half
+                        } else {
+                            half - polarized
+                        })
+                        .to_string()
+                    });
+                    dot += 1;
+                    v
+                }
+                _ => None,
+            };
+            if let Some(value) = value {
+                candidate.lines[i] = format!("{key}={value}");
+            }
+        }
+        let label = edit
+            .label
+            .or_else(|| edit.polarization.map(|p| format!("{p:.2}")));
+        if let Some(label) = label {
+            let label_start =
+                (range.start..range.end).find(|&i| self.lines[i].trim() == "[TYPE:QCADLabel]");
+            if let Some(start) = label_start {
+                let stop = end(&self.lines, start, "QCADLabel")?;
+                if let Some((i, _)) =
+                    cell_fields(&self.lines, range.clone())
+                        .into_iter()
+                        .find(|(i, scope)| {
+                            *scope == CellScope::Label && self.lines[*i].trim().starts_with("psz=")
+                        })
+                {
+                    candidate.lines[i] = format!("psz={label}");
+                } else {
+                    candidate.lines.insert(stop, format!("psz={label}"));
+                    candidate.endings.insert(stop, self.newline.clone());
+                }
+            } else {
+                let block = format!("[TYPE:QCADLabel]\n[TYPE:QCADDesignObject]\nx={}\ny={}\nbSelected=FALSE\nclr.red=0\nclr.green=65535\nclr.blue=0\nbounding_box.xWorld={}\nbounding_box.yWorld={}\nbounding_box.cxWorld=18\nbounding_box.cyWorld=10\n[#TYPE:QCADDesignObject]\npsz={label}\n[#TYPE:QCADLabel]", cell.x, cell.y-cell.height/2.-10., cell.x-9., cell.y-cell.height/2.-15.);
+                let lines: Vec<_> = block.lines().map(str::to_owned).collect();
+                let endings = vec![self.newline.clone(); lines.len()];
+                let insert = range.end - 1;
+                candidate.lines.splice(insert..insert, lines);
+                candidate.endings.splice(insert..insert, endings);
+            }
+        }
+        let ids: Vec<_> = self.cells.iter().map(|c| c.id).collect();
+        candidate.rebuild(&ids)?;
+        *self = candidate;
+        Ok(())
+    }
+
+    /// Substrate grid origins are bounding-box origins, not object centers.
+    pub fn substrate_grids(&self) -> Result<Vec<(f64, f64, f64)>> {
+        let mut grids = Vec::new();
+        for (i, line) in self.lines.iter().enumerate() {
+            if line.trim() == "[TYPE:QCADSubstrate]" {
+                let e = end(&self.lines, i, "QCADSubstrate")?;
+                let body = &self.lines[i + 1..e];
+                grids.push((
+                    number(body, "bounding_box.xWorld")?,
+                    number(body, "bounding_box.yWorld")?,
+                    number(body, "grid_spacing")?,
+                ));
+            }
+        }
+        Ok(grids)
+    }
+}

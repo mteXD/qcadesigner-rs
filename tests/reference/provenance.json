@@ -1,0 +1,498 @@
+{
+  "build": {
+    "compiler": "cc",
+    "defines": [
+      "STDIO_FILEIO"
+    ],
+    "dependencies": [
+      "glib-2.0",
+      "gobject-2.0",
+      "libm"
+    ],
+    "linker": "--gc-sections",
+    "optimization": "-O2",
+    "standard": "gnu99"
+  },
+  "environment": {
+    "compiler": "cc (GCC) 16.2.1 20260810",
+    "glib": "2.90.1",
+    "gobject": "2.90.1"
+  },
+  "fixtures": {
+    "demux": {
+      "cells": [
+        {
+          "id": "c0001",
+          "label": "-1.00",
+          "role": "QCAD_CELL_FIXED",
+          "x": 180.0,
+          "y": 141.0
+        },
+        {
+          "id": "c0002",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 219.0,
+          "y": 141.0
+        },
+        {
+          "id": "c0003",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 239.0,
+          "y": 141.0
+        },
+        {
+          "id": "c0004",
+          "label": "y0",
+          "role": "QCAD_CELL_OUTPUT",
+          "x": 259.0,
+          "y": 141.0
+        },
+        {
+          "id": "c0005",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 200.0,
+          "y": 161.0
+        },
+        {
+          "id": "c0006",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 219.0,
+          "y": 181.0
+        },
+        {
+          "id": "c0007",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 180.0,
+          "y": 181.0
+        },
+        {
+          "id": "c0008",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 180.0,
+          "y": 201.0
+        },
+        {
+          "id": "c0009",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 180.0,
+          "y": 220.0
+        },
+        {
+          "id": "c0010",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 180.0,
+          "y": 240.0
+        },
+        {
+          "id": "c0011",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 180.0,
+          "y": 260.0
+        },
+        {
+          "id": "c0012",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 160.0,
+          "y": 260.0
+        },
+        {
+          "id": "c0013",
+          "label": "d",
+          "role": "QCAD_CELL_INPUT",
+          "x": 140.0,
+          "y": 260.0
+        },
+        {
+          "id": "c0014",
+          "label": "s",
+          "role": "QCAD_CELL_INPUT",
+          "x": 140.0,
+          "y": 220.0
+        },
+        {
+          "id": "c0015",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 160.0,
+          "y": 220.0
+        },
+        {
+          "id": "c0016",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 200.0,
+          "y": 220.0
+        },
+        {
+          "id": "c0017",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 219.0,
+          "y": 220.0
+        },
+        {
+          "id": "c0018",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 239.0,
+          "y": 201.0
+        },
+        {
+          "id": "c0019",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 239.0,
+          "y": 220.0
+        },
+        {
+          "id": "c0020",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 239.0,
+          "y": 240.0
+        },
+        {
+          "id": "c0021",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 239.0,
+          "y": 260.0
+        },
+        {
+          "id": "c0022",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 200.0,
+          "y": 260.0
+        },
+        {
+          "id": "c0023",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 219.0,
+          "y": 280.0
+        },
+        {
+          "id": "c0024",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 239.0,
+          "y": 300.0
+        },
+        {
+          "id": "c0025",
+          "label": "-1.00",
+          "role": "QCAD_CELL_FIXED",
+          "x": 200.0,
+          "y": 300.0
+        },
+        {
+          "id": "c0026",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 259.0,
+          "y": 300.0
+        },
+        {
+          "id": "c0027",
+          "label": "y1",
+          "role": "QCAD_CELL_OUTPUT",
+          "x": 279.0,
+          "y": 300.0
+        }
+      ],
+      "circuit_sha256": "12d327b7bc784a137c23386dfd13a49ef04c84ade08555543685d679a3170134",
+      "results": {
+        "corrected": "3613103a814ce01b77d229793cb6168112706b35c5ee5ae8bf3139e86c6617d4",
+        "legacy": "32a356c9c3d5b21ae7ff0daa255490d277d2424ea855efa07b14f8d833ae69b5"
+      }
+    },
+    "inverter": {
+      "cells": [
+        {
+          "id": "c0001",
+          "label": "A",
+          "role": "QCAD_CELL_INPUT",
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "id": "c0002",
+          "label": "Y",
+          "role": "QCAD_CELL_OUTPUT",
+          "x": 20.0,
+          "y": 20.0
+        }
+      ],
+      "circuit_sha256": "46127b5f433f8801a71cc7a3d6fe823f406815c4b33ba9fe795709f2174d9f26",
+      "results": {
+        "corrected": "4251c9c438485e1f3c255c5c65d7c51a00ffb72dad76d7566296cc76e947c198",
+        "legacy": "4251c9c438485e1f3c255c5c65d7c51a00ffb72dad76d7566296cc76e947c198"
+      }
+    },
+    "majority": {
+      "cells": [
+        {
+          "id": "c0001",
+          "label": "A",
+          "role": "QCAD_CELL_INPUT",
+          "x": -20.0,
+          "y": 0.0
+        },
+        {
+          "id": "c0002",
+          "label": "B",
+          "role": "QCAD_CELL_INPUT",
+          "x": 0.0,
+          "y": -20.0
+        },
+        {
+          "id": "c0003",
+          "label": "C",
+          "role": "QCAD_CELL_INPUT",
+          "x": 0.0,
+          "y": 20.0
+        },
+        {
+          "id": "c0004",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "id": "c0005",
+          "label": "Y",
+          "role": "QCAD_CELL_OUTPUT",
+          "x": 20.0,
+          "y": 0.0
+        }
+      ],
+      "circuit_sha256": "70af3aeef4e7bce055e7299cd353fa94675f402e08065ab32637243b724c76ce",
+      "results": {
+        "corrected": "e3359ae47daff63e86dab8c534a8f6a2de0b365467215fb44c7504e179ffbf5a",
+        "legacy": "7d8b9b9f7c4354b67896d80b170e9dddda9398cee6b5156091cdbe50c12ba423"
+      }
+    },
+    "wire": {
+      "cells": [
+        {
+          "id": "c0001",
+          "label": "A",
+          "role": "QCAD_CELL_INPUT",
+          "x": 0.0,
+          "y": 0.0
+        },
+        {
+          "id": "c0002",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 20.0,
+          "y": 0.0
+        },
+        {
+          "id": "c0003",
+          "label": "",
+          "role": "QCAD_CELL_NORMAL",
+          "x": 40.0,
+          "y": 0.0
+        },
+        {
+          "id": "c0004",
+          "label": "Y",
+          "role": "QCAD_CELL_OUTPUT",
+          "x": 60.0,
+          "y": 0.0
+        }
+      ],
+      "circuit_sha256": "3f4a18210b5776dee1d7fd2db61ca8f3721a5d35a3d425523209bf2fb0ea79e3",
+      "results": {
+        "corrected": "e1086e327c745974ff00c3eec0e74c863cfb5d70bb75cde8937e501a5efecbe9",
+        "legacy": "8904059adc13b0e2df5c4122ddf887bdec538225693e7042f0ee4263758162dc"
+      }
+    }
+  },
+  "mode": "exhaustive",
+  "options_sha256": "7b533169bd577f3a616d94ce1143a19a32ab02c94017048dbe52cc3282f241d4",
+  "samples": 1280,
+  "schema": 1,
+  "seeds": [
+    1,
+    1,
+    987654321
+  ],
+  "sources": {
+    "about.c": "7c75dac3f2ecc987dc585e09680c076c0c65a0568104c6c088c18882e6e4496c",
+    "about.h": "531b23b7a6d507f51f1381c5fe45e80ac0b9284c0d0af3f8b9051785ddf2c075",
+    "actions.h": "46e0ea5c39a1f96a01283aad0ef2b93cc710680dfc968090bedc38a7f107d775",
+    "actions/action_handlers.h": "c21e0db8004b1c75b9d43a2187791cdddc2a316299d50440c57f4f41200113a1",
+    "actions/array.c": "f839574419d42bbedc985511f5d0170862ed4b1fc74468ee315f0575bc059278",
+    "actions/array.h": "921f2ed0e6c0042c1696dcabedd87da821154c72e24dfb6bd398c2a25fbe16fe",
+    "actions/pan.c": "a2fc12255546109924997dcae1ce78a2a49ede2cd5ad47ffbd054dfdaf730edf",
+    "actions/pan.h": "36b6fb2d4b2a43b8c8b614f0e4c781e745e9363062e08546dbbc442655a195a7",
+    "actions/rotate.c": "04b94dac9cd1c619619ebe769001fa4d5c09e242664b9a41ea391e14c18b69a7",
+    "actions/rotate.h": "a9a7decff37b52acf554f6f0713788e89cc86db3de290ef7a8ab9578300d873d",
+    "actions/select.c": "3884b3f072b02614e77247106e5866aac0403965fe76ab1826b2ab732079b481",
+    "actions/select.h": "98437bfb8c77b0dd02b1dcf4028ff0a9646a388a916a5ce1781de8f3d3275dab",
+    "adapter/build.py": "316483a0b60f6b410b25574dafc8fe5d285ad7fbe036c430c40d1ad74b6b4cae",
+    "adapter/regenerate.py": "4d00916b3fbd520f716cd5c2ef0b535ff59d84ef44b233e4b8c313e5b1d88f20",
+    "adapter/runner.c": "bfc1742a8ae9e820b192abab098434206d7f9b722db1f49d2a2f888710b55648",
+    "adapter/test_reference.py": "77ccff1f46e682d7871523140eb711271f3bd59b243d1b9d66c9a9d55bf23bb1",
+    "bistable_properties_dialog.c": "b18f3ca1a2f5c54616509a6853921eb3ab68fad08864cd3ff40b883e1fcc938d",
+    "bistable_properties_dialog.h": "6dedb46dd02a0e6920a4bcfa53f05733708f20a5671938fcbca8c92ee51d8e29",
+    "bistable_simulation.c": "8445af7e9dfd37478767bd592e142425e8d45a64eca559427aebc79c551e674d",
+    "bistable_simulation.h": "a4b1bdb2759cecf945a3683b895f58c182c22ba55ca783411931bb29e6ed4954",
+    "bus_layout_dialog.c": "2d124e8ff9055fb1199008e3a8d19c5cadf9da35a2f249ee677b4cfc1653254e",
+    "bus_layout_dialog.h": "7da96ef91e944f9cc1ae09be31632fa384364cfbb05d59f900c582f6d7ba9e1e",
+    "callback_helpers.h": "8b9fff4d41f784a67b1641e10e56238e31e58c6965a6c2a470edd65fedcda307",
+    "callbacks.c": "364b456d2d2c88bcd72ca2c381ef3b83e9a42e668de8b0cfe1b6c28c949b1e1d",
+    "callbacks.h": "0e308c42f83b28387c1056f6aa69f5bee77dacae907f3884e825265cfef6eb59",
+    "coherence_vector.c": "6198f2e3e0009d21d515cc42e5a00ef9946d5399016b2db65cf03da6d62e49c6",
+    "coherence_vector.h": "19ddb477d09f69d3a69358a2e54eea2a50abf4c17343c6ea342dd0903ae2e33b",
+    "coherence_vector_energy.c": "69eb1df65c02c8e846ac1bfb1e962a5f29003468890f9257dbb281e566598c12",
+    "coherence_vector_energy.h": "cc9d0485b70eeaf998d54fbd6b8fd4f2517762afe66f66e0e6b71b0e8ee113e9",
+    "coherence_vector_energy_properties_dialog.c": "6e5f60fd5e6684e1d15a59caa9e8089bb633af8af633b292a45ecf09cc177093",
+    "coherence_vector_energy_properties_dialog.h": "12dd6d9c92409c6d98054551767c819b3d98b498fa8c450be6d1c6fcd7c84ab7",
+    "coherence_vector_properties_dialog.c": "1a6b16c6a320cf9af92e79e9002a9b49477f0f1a5d2722508991b6936d5f8c52",
+    "coherence_vector_properties_dialog.h": "3ac8dd7a5c7472b13f456dc990e11c995b7748aa5a9ab4eb95ac6646d2f2cea1",
+    "custom_widgets.c": "3a68a58dccea0f9c6be2d69df4d041e412df2449830909520a10e0baba958826",
+    "custom_widgets.h": "0a67cab86f5182c09b7b0680ab171da3f5f9ee1ac3fa24f9c96289e5fbfb2d4f",
+    "design.c": "25347dba7ee25afae7de4b7ae7a8a742b0959901f9b52fd41de656385118ca04",
+    "design.h": "73de07ea52126d808d6dda9067ae382198d1b8d248f6b918d67ae7836c2343e6",
+    "exp_array.c": "fb701a74841294a5e42e8719f5d78476afc5d92113611e57bde8e75d03bbe9df",
+    "exp_array.h": "f966cc848515185af483da82066628236016aaa0cdce6e252f67eae2f5f3046c",
+    "exp_pixmap.c": "0f7ac1f6df8e9d8d241bbc56399eec987a9924ac2ad38dd3f0ab922bba1dfe4a",
+    "exp_pixmap.h": "703080a0800859e85d633a07736d0f250fd2c198fa836915a00350d20ed00690",
+    "file_selection_window.c": "2459e56931f88255db7369948d6d080fcc83e2dc56978effbdfaa0521a8d5bb4",
+    "file_selection_window.h": "7292da4fc2e5bffef989b4b575f44ce18ea097a0332083f41f35d2444fd2955f",
+    "fileio.c": "c90ccee8c37368de2ab816c61663c91f7a47102a92c07aaaa542656b750500ac",
+    "fileio.h": "54c6fd6d5270ed7682798dde65bb1d5e9dc7e2347c65e7ae68d6619a27e6a0b6",
+    "fileio_helpers.c": "18fe7c699f63829aed192db774b94cc382bcb3c2ed02c8d5266090f6e2aaa62e",
+    "fileio_helpers.h": "66b018a8502307c9dac2bd72f3756ab605e4e5ccbcff7ca8d9adc1a15ab27ae6",
+    "gdk_structs.h": "615ad6f174848aef82e248ee6a87c809bc64bbc7a618c61e5e5f061bdcca812f",
+    "generic_utils.c": "e0dcd747923a9896a79af2238081671622e6157bb09168999506c12596b8e920",
+    "generic_utils.h": "43551c9ac964591f194c1d5faaf53102b9696e81f537a488bbcfc50082fd09a8",
+    "global_consts.h": "062ee059de9e2f38ea4b13859b797e8c7eac49f7d4a469fb32985297cdae1fbf",
+    "graph_dialog.c": "cafeba5955f60a8bf657b814c0a4de19c6e131499bffd94404b31ac65cb6dd0c",
+    "graph_dialog.h": "a687c005868f4a11c53f4fd5c61b9d0bae1e6617fd86ea844e3e5e882dfb93ed",
+    "graph_dialog_callbacks.c": "e4df821231485d4c82b0d613d104f44be49b5745eaf1ba8715ade6ad9f9d8115",
+    "graph_dialog_callbacks.h": "ec8faf11afe6d02474e0bcaae9b7be51ffeda8e2116f8c3cdbfd67c12f16d8c2",
+    "graph_dialog_data.c": "1ac20c8963d599dd2badecd396116b0dbcb567e50f83fa22b2166c880fdf3909",
+    "graph_dialog_data.h": "8b4cf1adf3becfb0cca13db3f0eb3041fe9fb68245aec50dc9f2c76b41c5cf7d",
+    "graph_dialog_interface.c": "b82c66629bfeb9b6c7f1ff99d53ca2388e67d6e4265db11d722456b44ae88d1e",
+    "graph_dialog_interface.h": "1dbf1fa0f7d34ec9383a1b2c0fdf5292800b15371c463574ddb1f46c7edb7ff1",
+    "graph_dialog_widget_data.c": "8fe129a621722a9adb6aa5db91cb31452bdd8cd8df4c35adbb8c45ed798e1629",
+    "graph_dialog_widget_data.h": "a1198a826925287dce615f411105f08a3afe080fd9166a9bcae2d30c27dd8f31",
+    "gtk_preamble.c": "cf23c416c551a1209bda1295b27befd62f0a90d4e2bfa80e6a9587473d87b80c",
+    "gtk_preamble.h": "f4f78cf66b8d5c6f6249ca172c361ecc729f7d74d25e15b8fd07ca6f8b6574fe",
+    "honeycomb_thresholds_dialog.c": "9447531f0ab9878a673c3ac0e004a3c5f2e5398226a8b13ae87cbb196bab4688",
+    "honeycomb_thresholds_dialog.h": "3e2533445315fd9125eda3fd94c2d3de1a931387f88a71618ce9d26cbb471682",
+    "hsl2rgb.c": "a4be52bf39c173275f58a4cd901c701d9fc080ef465231f500bd58213617f47b",
+    "hsl2rgb.h": "32268b0de6ce8d99680e5419f026883da00f399f900dfa77e99bd2a10fd23b8d",
+    "interface.c": "b2d2eaf814eef818183d3984c9da0ee4dd75fb82f174a8cd833eaf3c4d67cf39",
+    "interface.h": "ae10ea5a1ea09bfbf6483c31efd908ebf4c2cbc884ecc48d3c8d2bbfb33eecdd",
+    "layer_mapping_dialog.c": "fd67347d114de3ebec5cfc540006c2596ef4984fa7d3aee6948c1e4b8660ec5c",
+    "layer_mapping_dialog.h": "da917df04738643a1cda92bdb878c3b076dda400f7c23023a8dbae7b4526e498",
+    "layer_order_dialog.c": "2a33625d28c1df4564a444e8a7f23eca39b9e5d5717c44957ecc04c7a71a824b",
+    "layer_order_dialog.h": "eefe56ddc2957b993b25e1c5db3e2bd16be74f768a4859e411856247b19bb51b",
+    "layer_properties_dialog.c": "452616cd89dbda5b26cf67aee032f37d41217b31dee4d59ef061b0addd6fb98c",
+    "layer_properties_dialog.h": "8e7d7ae308b0df0ef487619625f65e13b47e2a92ca348f2ee6302a921262d300",
+    "main.c": "25fe78467e158d8476d3de647b655baa285bca5075778c653e856d2c6429a492",
+    "main_batch_sim.c": "121cfd10eb39fe066cb8fa4032d914edddc290bc273697478d382a75271abd0c",
+    "main_graph_dialog.c": "33645e79b25a280a9e71f8d47779b59a5bff84e535e43bfcdfec393846982931",
+    "objects/QCADCell.c": "7ea5348e74191ada20074d92bff2c6a92e3df689bbdb4d6059caedabf26e30fc",
+    "objects/QCADCell.h": "50e3f2730eef6cd2d5a36e59cc5d979b674fbb3a4eab2654c34de6b2dd94bada",
+    "objects/QCADCellRendererLayerList.c": "16c373a121e85f9aa4f7bed8fe5da54feb60290e7b2cb8ece8dda055e466305b",
+    "objects/QCADCellRendererLayerList.h": "decdaf4b0a0b280a7d7761817f2773fcd82ef02eb81131f102127f0b01d5b50c",
+    "objects/QCADCellRendererVT.c": "d172ec3fb8de2271792ad83f38e44af2f451e7988367342e9f134fe747a371b5",
+    "objects/QCADCellRendererVT.h": "ba46adc6e534ec58b1d38e4356193ce45389b29777ce90007f4537ab3859f58d",
+    "objects/QCADClockCombo.c": "b680fc959b03bb61dec9f7dfd4897ba1234a9f12f17ec1568a58d4122ccf9b1c",
+    "objects/QCADClockCombo.h": "4da0096b26925aee1818b452449c6782114b2fe58d63283c1a76b070c727ae39",
+    "objects/QCADCompoundDO.c": "29dc65e34ad0ef222aa1c243298322bdf10fbf1a08f1cc7f94333ccfd4c64206",
+    "objects/QCADCompoundDO.h": "0eff7fae161596ce137d22265fbc270b5e0a2aab31878913ff4e7da18de50555",
+    "objects/QCADDOContainer.c": "938af3651790f24835c1521e4f6cae4c75c50ea8ba5d8914bed1fc58293fb6cf",
+    "objects/QCADDOContainer.h": "e218efaf69c3bb082e90b0cc31e7b01d4d81aaae291e4710e93d234871b308da",
+    "objects/QCADDesignObject.c": "ad64fed0d3bd0f4017a306d9839972225cf55cd62304b3c912d6982141e9dd6b",
+    "objects/QCADDesignObject.h": "d712a72fd46e286ff6731571656c81919b16397b4f5b4ca04c7e40438ae1dfea",
+    "objects/QCADLabel.c": "ae0607743051057e9052921eca5c257a81bada39e5af361faaa65675429ec8a2",
+    "objects/QCADLabel.h": "b796f59cdaa318d4875748a1fb51734e7cf222a24cd58fe806a9bd2356f97c11",
+    "objects/QCADLayer.c": "7eeda28107a7cb542d80a13247f62764adec5fd16da91cd19827cf4d6fc8a051",
+    "objects/QCADLayer.h": "7b7b39e0ae3e178382a0f6125098525059bbda7bbc67e692a258654198226ca1",
+    "objects/QCADPrintDialog.c": "48a54521dff9cb71833982aa67eb2fd1daddb9a9b173b1050cf527aa525e3c5c",
+    "objects/QCADPrintDialog.h": "fd351d41f6e3524ecefeaf21bf94ad4569455c1c4a985310e8e9a81a1c1e39cc",
+    "objects/QCADRuler.c": "4033aaf40463928175c8636e2c9177c7b9ba97971ea92749a2d7302881ac7023",
+    "objects/QCADRuler.h": "2273b0d9d3a7300af6ada4d0484896700d1ace78f9f295836cb566aa5beaad2f",
+    "objects/QCADStretchyObject.c": "92681a1dd6d888d343e956052ad7f9aebaf986d4a438109d7e55de40c41331af",
+    "objects/QCADStretchyObject.h": "bff545ad2f36edb06e325f8269e50039fda475551335ef37d5de04749f0ecccf",
+    "objects/QCADSubstrate.c": "3a431c55a340ddc115790ae0db0290cbfc3a6238aaa4f23a6f06188568f38f0a",
+    "objects/QCADSubstrate.h": "18d079333179958a043d3fa321fc5f24895efa7233f7aa143a99ce43e9a1b56c",
+    "objects/QCADTreeViewContainer.c": "1ae4c97b0bc8c9b9efb2ee913418707e596746aca4f89daf460896396089d5df",
+    "objects/QCADTreeViewContainer.h": "352184895ae2053842814e17e8fa89ea5b0b2cffe80068292bd323f4fc0750d3",
+    "objects/QCADUndoEntry.c": "415340732c7ba37b57d2feb79eec6296d8b3e995f77b34911f8e6ecb8cee331a",
+    "objects/QCADUndoEntry.h": "bdefd4c2437c12559217de945703185883c7722562e2fdcb42e1abd45c6cd329",
+    "objects/QCADUndoEntryGroup.c": "e18e5cad172cc45e6c25c2a31cff74b56ff1e330f2663c47afd88cd36ef87d7c",
+    "objects/QCADUndoEntryGroup.h": "30924c24c1aac1dd615b2f58ac2a7b0dceb7e03196a67b5bd7b06b37595624b9",
+    "objects/mouse_handler_struct.h": "39b4c2bac228283868e53ead3ce4d53df5acf25df48764af98fd102ab27a175d",
+    "objects/mouse_handlers.c": "dabfef22c3e8b7a5367d22b57506ea94b00b4231390731d4c182d4079daf0b76",
+    "objects/mouse_handlers.h": "87e4b11f0a0fd0ea71b0d9e9b3ddaed6aac3e6f75ce853d96c75b6e52c447a63",
+    "objects/object_helpers.c": "969634e7804bf8819666fdb6c831f07c5dd6fce6fa793aca2c8350c53a6f1cf8",
+    "objects/object_helpers.h": "8a7e3abb0904396d56e3613c3708d870f5263f089d600c54066737a07dd77177",
+    "objects/objects_debug.h": "451e95afae2957b6dd435cd5ce9dc1f3961c8523ff5e9d14eaf3fb79ba50b274",
+    "print.c": "9e01e6a7ed1ad22967da01d184aa29eafc0367f8b28225a27bf4abe040560732",
+    "print.h": "0100d7915e68904f1f10f9e2275778d33018b102b74077b0e09b988c53ae9bd8",
+    "print_graph.c": "dd42092e2377979a52a2f56ef29015de4391f31e463b396bf087ffd9a542e020",
+    "print_graph_properties_dialog.c": "a35f30d439034b8dceb9fbce97922352ad8a91bb53723c4e52240dd5f0a7a98c",
+    "print_graph_properties_dialog.h": "f24e7bd6e050621f37c9a57173601e9262499e1e1dfaddd9c9c8ee94a964cb05",
+    "print_preview.c": "b6527ffb7f1de6eb99d8fd1ed38d6aa5af21377c3c64cb8353c41beaddc987d4",
+    "print_preview.h": "e66d6aba1042d479e8d453230c8a799bf68334c7aeb79bd9bd83531b53551cec",
+    "print_properties_dialog.c": "ceac50ae0ab56b4d24c41e77c8408016ddf80004c886f34fcdd79e0c857ebb2b",
+    "print_properties_dialog.h": "e964985528715bd73cbc4d0a77b1eff9f30c9cff7759700af61ba77d5e43bb2f",
+    "print_properties_dialog_callbacks.h": "e0c9aca5f2c546761b834691add3486ec5d508a20a6929c5ae83668665fa542f",
+    "print_properties_dialog_interface.c": "195b9c61aeba5d163afe4f15d2a236956c1116d7b4b142a36682eb87e9c2c712",
+    "print_properties_dialog_interface.h": "d51000f31e49af1fd4ddfc3a1f3f36ecff917fc34f032444da8dc9f909f30679",
+    "print_util.c": "51e9821993664f6065057ebe238132d440be568eb8620c346b288f21fc6ea7e9",
+    "print_util.h": "8f72f028b75ad38acdfadd0f03f6e681d9aecf2e647e95d643bada5af54afc2b",
+    "qcadstock.h": "aa0e65541ccfc447f14a3f7364399ca8e86368b8dbc1342e5802a4a7423678ea",
+    "recent_files.c": "d77159860b3fa98af948250f1af1e8271f28f9692bd063012ce8c94617430c7c",
+    "recent_files.h": "4539ea6d0ad61e6aca75911e00127d319fd5c46d7ef2606173ca4fec68399566",
+    "scale_dialog.c": "84fb6d22cc8ff4257d5d2db0cd6889393d89eb855015980665ed316f5f2485e6",
+    "scale_dialog.h": "d830bd685bc927ef7b4768a2b167249e40ef10a41222761d040c792efd65ebd3",
+    "selection_renderer.c": "7c3d111f2ca358ce6e12dd9c6f9d7e50bd1ebc2ba567b57d422339854a151af5",
+    "selection_renderer.h": "f62dfcea656289bc7444bfe8db15306e11c9e4e814c7e6fa06ddd2cf48268675",
+    "selection_undo.c": "b0cfb75aa22a0e20b5ad9b1f2e818aac83722cdb8c2ff764e437593a3cfb78bb",
+    "selection_undo.h": "b394cef64d3909a5f1322235d8200f9f2b4cc85ea96ba354a2e2041d368856fe",
+    "sim_engine_setup_dialog.c": "46f4c9c1c85acfbf85f6cb041c302672a607d0fa4949682c37555ae72202d9e0",
+    "sim_engine_setup_dialog.h": "64d2d7bab629c23485d159429039e50e5943b3c140bd0b0caab228fe198e28e2",
+    "sim_type_setup_dialog.c": "b8890c53e932be05a63b84ae2d5e5bb79913a727d896f70b38ce05b417f7aa05",
+    "sim_type_setup_dialog.h": "b109ded36ed668656d637b9b665241580d43d957648d1b1a06a798ddd7256d3d",
+    "simulation.c": "b3c0af9f0a65a91081652097674a39dd57ba764235dfe4adca513d3fd573e6e7",
+    "simulation.h": "e4a70fbed0fec6996f5b1210b1321224552560094fb206a6c41943eb22bdfd2b",
+    "simulation_data.c": "68ea07907c233d89973cce5e3a12c0a81630d89c01410344bdadd4864cdeaa3c",
+    "simulation_data.h": "255c8b903aa9bc2480983061c8e9fdd73e8642d224359f85af36a9b27514144a",
+    "support.c": "755ff60b36c7c9eeebb287587044b4042060f5e77921d52857e77673212fcff6",
+    "support.h": "21e3fc09a70fb98dfbbc91a0e1223a4a6132fafb316f92879f5c673932bd10dd",
+    "translate_selection_dialog.c": "47101870b7f7eeb32c9b0922eca95734ec262d311d74fbdcf057288f4d12b443",
+    "translate_selection_dialog.h": "0f968c439ad54f961496270d7b82dbcaaae89ec701692e4d5166f2cdb88eba83",
+    "vector_table.c": "ef6faaa1ab02b2222ca27e4fe8574112ac309dd3e9ded4c3d23641612e78d8ac",
+    "vector_table.h": "9fed201a2141ef968cf78da1bdf7e01e508680ee0c4c3405def35e42b8e5a63b",
+    "vector_table_options_dialog.c": "884dd111a9eabceae9c0f070a6a34235ce9f62c42f008133f6822b949b46b1e3",
+    "vector_table_options_dialog.h": "5b75b990656609ad2243df57bb279a0fc2d2ff5b1fbba1974584f71ee31ba81f",
+    "vector_table_options_dialog_callbacks.c": "1dcb03a802bf60d88cf750c8f22d1accf9751cfa9f48e9ed2ecda6b14f12e4e4",
+    "vector_table_options_dialog_callbacks.h": "e690f007abe159f03ec0f0955558fc773e227e1790fb4b61ae700571ad0d243b",
+    "vector_table_options_dialog_data.c": "896fb5a72dd5694f71bead3e2d2ef501f7e8698925977bc4cdd80c84a247ec4a",
+    "vector_table_options_dialog_data.h": "2975b992c607a41b08dfce8b0f6b4fae1a198b7a9ca91ff076c641a491fd2ab8",
+    "vector_table_options_dialog_interface.c": "407b620aa3fa0a4fe8c5a1decdfc89f70be30550f43b3a1863dc90c708ca3c8a",
+    "vector_table_options_dialog_interface.h": "b63538fdec3c9771ec46c9dfcccd309544e18859cd80b846df5d40a0aa60127e"
+  },
+  "upstream_commit": "c3ece0249e2fbcb6287426058b8327bbc7588252"
+}

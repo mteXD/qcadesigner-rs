@@ -1,0 +1,780 @@
+use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
+use qcadesigner_rs::{
+    editor::{Editor, Grid, Identity, Tool},
+    legacy::{CellEdit, Design, Function, NewCell},
+    sim::{self, Config, Inputs, Simulation},
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc, Arc,
+    },
+    thread,
+};
+#[path = "gui/presentation.rs"]
+mod presentation;
+#[cfg(test)]
+#[path = "gui/tests.rs"]
+mod tests;
+#[path = "gui/viewport.rs"]
+mod viewport;
+use viewport::Camera;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RunKey {
+    document: Identity,
+    settings: Vec<u64>,
+    engine: usize,
+    generation: u64,
+}
+struct Job {
+    key: RunKey,
+    rx: mpsc::Receiver<Result<Simulation, String>>,
+    cancel: Arc<AtomicBool>,
+    progress: Arc<AtomicU32>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Action {
+    #[default]
+    Select,
+    Add,
+    Delete,
+    Edit,
+}
+impl Action {
+    fn tool(self) -> Tool {
+        match self {
+            Self::Add => Tool::Place,
+            Self::Delete => Tool::Delete,
+            _ => Tool::Select,
+        }
+    }
+}
+struct App {
+    editor: Editor,
+    path: Option<PathBuf>,
+    camera: Camera,
+    fit: bool,
+    config: Config,
+    engine: usize,
+    status: String,
+    dx: f64,
+    dy: f64,
+    action: Action,
+    layer: usize,
+    grids: Vec<Grid>,
+    grid_index: usize,
+    draft_clock: usize,
+    draft_function: Function,
+    draft_label: String,
+    draft_polarization: f64,
+    draft_set_polarization: bool,
+    show_layers: Vec<bool>,
+    job: Option<Job>,
+    result: Option<Simulation>,
+    result_key: Option<RunKey>,
+    generation: u64,
+    pan_previous: Option<Pos2>,
+    drag_origin: Option<Pos2>,
+    previous_primary_empty: Option<bool>,
+    #[cfg(test)]
+    layout: std::collections::BTreeMap<&'static str, Rect>,
+}
+impl Default for App {
+    fn default() -> Self {
+        Self {
+            editor: Editor::new(Design::empty()),
+            path: None,
+            camera: Camera::default(),
+            fit: false,
+            config: Config::default(),
+            engine: 0,
+            status: "New empty document".into(),
+            dx: 0.,
+            dy: 0.,
+            action: Action::Select,
+            layer: 0,
+            grids: vec![Grid::new(0., 0., 20.).unwrap()],
+            grid_index: 0,
+            draft_clock: 0,
+            draft_function: Function::Normal,
+            draft_label: String::new(),
+            draft_polarization: 0.,
+            draft_set_polarization: false,
+            show_layers: vec![true],
+            job: None,
+            result: None,
+            result_key: None,
+            generation: 0,
+            pan_previous: None,
+            drag_origin: None,
+            previous_primary_empty: None,
+            #[cfg(test)]
+            layout: Default::default(),
+        }
+    }
+}
+impl App {
+    fn record(&mut self, name: &'static str, rect: Rect) {
+        #[cfg(test)]
+        self.layout.insert(name, rect);
+        #[cfg(not(test))]
+        let _ = (name, rect);
+    }
+    fn selected(&self) -> Option<usize> {
+        self.editor.selection().iter().next().copied()
+    }
+    fn grid(&self) -> Grid {
+        self.grids[self.grid_index]
+    }
+    fn run_key(&self) -> RunKey {
+        let c = &self.config;
+        RunKey {
+            document: self.editor.identity(),
+            engine: self.engine,
+            generation: self.generation,
+            settings: vec![
+                c.samples as u64,
+                c.tolerance.to_bits(),
+                c.radius.to_bits(),
+                c.epsilon_r.to_bits(),
+                c.clock_high.to_bits(),
+                c.clock_low.to_bits(),
+                c.clock_shift.to_bits(),
+                c.amplitude.to_bits(),
+                c.max_iterations as u64,
+                c.layer_separation.to_bits(),
+                c.randomize as u64,
+                c.seed,
+                c.legacy_convergence as u64,
+            ],
+        }
+    }
+    fn cancel(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if let Some(job) = self.job.take() {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        self.result = None;
+        self.result_key = None;
+    }
+    fn invalidate_stale(&mut self) {
+        let key = self.run_key();
+        if self.job.as_ref().is_some_and(|j| j.key != key)
+            || self.result_key.as_ref().is_some_and(|k| *k != key)
+        {
+            self.cancel();
+            self.status = "Document/settings changed; simulation invalidated".into();
+        }
+    }
+    fn poll(&mut self, ctx: &egui::Context) {
+        self.invalidate_stale();
+        let Some(job) = &self.job else { return };
+        if job.cancel.load(Ordering::Relaxed) {
+            self.cancel();
+            return;
+        }
+        match job.rx.try_recv() {
+            Ok(result) => {
+                let job = self.job.take().unwrap();
+                if job.key != self.run_key() || job.cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                match result {
+                    Ok(s) => {
+                        self.status =
+                            format!("{} samples, {} unconverged", s.samples, s.unconverged);
+                        self.result_key = Some(job.key);
+                        self.result = Some(s);
+                    }
+                    Err(e) => self.status = e,
+                }
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.status = "Simulation worker stopped unexpectedly".into();
+                self.job = None;
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(50))
+            }
+        }
+    }
+    fn replace_document(&mut self, design: Design, path: Option<PathBuf>) {
+        let grids = match Grid::from_design(&design) {
+            Ok(grids) if !grids.is_empty() => grids,
+            Ok(_) => vec![Grid::new(0., 0., 20.).unwrap()],
+            Err(e) => {
+                self.status = format!("Invalid substrate grid: {e}");
+                return;
+            }
+        };
+        self.cancel();
+        self.show_layers = design.layers.iter().map(|l| l.status != 2).collect();
+        self.grids = grids;
+        self.grid_index = 0;
+        self.layer = design.cells.first().map_or(0, |c| c.layer);
+        self.editor = Editor::new(design);
+        self.path = path;
+        self.action = Action::Select;
+        self.previous_primary_empty = None;
+        self.drag_origin = None;
+        self.pan_previous = None;
+        self.camera = Camera::default();
+        self.fit = !self.editor.design().cells.is_empty();
+        self.status = format!("Loaded {} cells", self.editor.design().cells.len());
+    }
+    fn load(&mut self, p: PathBuf) {
+        match Design::load(&p) {
+            Ok(d) => self.replace_document(d, Some(p)),
+            Err(e) => self.status = e,
+        }
+    }
+    fn discard_confirmed(&self) -> bool {
+        !self.editor.is_dirty()
+            || rfd::MessageDialog::new()
+                .set_title("Unsaved changes")
+                .set_description("Discard unsaved changes?")
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()
+                == rfd::MessageDialogResult::Yes
+    }
+    fn new_document(&mut self) {
+        if self.discard_confirmed() {
+            self.replace_document(Design::empty(), None);
+        }
+    }
+    fn open(&mut self) {
+        if self.discard_confirmed() {
+            if let Some(p) = rfd::FileDialog::new()
+                .add_filter("QCA circuit", &["qca"])
+                .pick_file()
+            {
+                self.load(p);
+            }
+        }
+    }
+    fn save(&mut self) {
+        if let Some(path) = self.path.clone() {
+            self.save_to(path);
+        } else {
+            self.save_as();
+        }
+    }
+    fn save_to(&mut self, path: PathBuf) {
+        match self.editor.save(&path) {
+            Ok(()) => {
+                self.status = format!("Saved {}", path.display());
+                self.path = Some(path);
+            }
+            Err(e) => self.status = e,
+        }
+    }
+    fn save_as(&mut self) {
+        if let Some(p) = rfd::FileDialog::new()
+            .add_filter("QCA circuit", &["qca"])
+            .set_file_name("edited.qca")
+            .save_file()
+        {
+            self.save_to(p);
+        }
+    }
+    fn set_action(&mut self, action: Action) {
+        self.editor.set_tool(action.tool());
+        self.action = action;
+        self.previous_primary_empty = None;
+        self.drag_origin = None;
+        if action == Action::Edit {
+            self.read_properties();
+        }
+    }
+    fn read_properties(&mut self) {
+        if let Some(c) = self
+            .selected()
+            .and_then(|id| self.editor.design().cell(id).ok())
+        {
+            self.draft_clock = c.clock;
+            self.draft_function = c.function;
+            self.draft_label = c.label.clone();
+            self.draft_set_polarization = false;
+            self.draft_polarization = (c.dots[0].charge - c.dots[1].charge) / 1.602_176_462e-19;
+        }
+    }
+    fn properties(&self) -> CellEdit {
+        CellEdit {
+            clock: Some(self.draft_clock),
+            function: Some(self.draft_function),
+            label: Some(self.draft_label.clone()),
+            polarization: self
+                .draft_set_polarization
+                .then_some(self.draft_polarization),
+        }
+    }
+    fn apply_properties(&mut self) {
+        let edit = self.properties();
+        let r = self.editor.edit_selection(edit);
+        self.command_result(r);
+    }
+    fn command_result(&mut self, r: Result<(), String>) {
+        match r {
+            Ok(()) => self.status = "Edit applied".into(),
+            Err(e) => self.status = e,
+        }
+        self.invalidate_stale();
+    }
+    fn add_at(&mut self, x: f64, y: f64) {
+        let r = self.grid().snap(x, y).and_then(|(x, y)| {
+            let mut cell = NewCell::at(self.layer, x, y);
+            cell.properties = self.properties();
+            let id = self.editor.add_cell(cell)?;
+            self.editor.select([id])
+        });
+        self.command_result(r);
+    }
+    fn move_selected(&mut self) {
+        let Some(c) = self
+            .selected()
+            .and_then(|id| self.editor.design().cell(id).ok())
+        else {
+            return;
+        };
+        let (cx, cy) = (c.x, c.y);
+        let r = self
+            .grid()
+            .snap(cx + self.dx, cy + self.dy)
+            .and_then(|(x, y)| self.editor.translate_selection(x - cx, y - cy));
+        self.command_result(r);
+    }
+    fn delete_selected(&mut self) {
+        let r = self.editor.delete_selection();
+        self.command_result(r);
+    }
+    fn undo(&mut self) {
+        self.editor.undo();
+        self.drag_origin = None;
+        self.invalidate_stale();
+    }
+    fn redo(&mut self) {
+        self.editor.redo();
+        self.drag_origin = None;
+        self.invalidate_stale();
+    }
+    fn start(&mut self) {
+        if self.job.is_some() || self.engine != 0 || self.editor.is_dragging() {
+            return;
+        }
+        let d = self.editor.design().clone();
+        let c = self.config.clone();
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU32::new(0));
+        let ca = cancel.clone();
+        let pr = progress.clone();
+        thread::spawn(move || {
+            let r = sim::simulate(&d, &c, &Inputs::Exhaustive, Some(&ca), |p| {
+                pr.store(p.to_bits(), Ordering::Relaxed);
+            });
+            let _ = tx.send(r);
+        });
+        self.job = Some(Job {
+            key: self.run_key(),
+            rx,
+            cancel,
+            progress,
+        });
+        self.result = None;
+        self.result_key = None;
+        self.status = "Simulation running".into();
+    }
+    fn ui(&mut self, ctx: &egui::Context) {
+        // egui 0.31.1 calls gui_zoom at end_pass; disable it before that hook.
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        self.poll(ctx);
+        let busy = self.job.is_some();
+        let menu = egui::TopBottomPanel::top("menu").show(ctx, |ui| {
+            egui::menu::bar(ui, |ui| {
+                let file = ui.menu_button("File", |ui| {
+                    let new = ui.button("New");
+                    self.record("New", new.rect);
+                    if new.clicked() {
+                        self.new_document();
+                        ui.close_menu();
+                    }
+                    if ui.button("Open…").clicked() {
+                        self.open();
+                        ui.close_menu();
+                    }
+                    if ui.button("Save").clicked() {
+                        self.save();
+                        ui.close_menu();
+                    }
+                    if ui.button("Save as…").clicked() {
+                        self.save_as();
+                        ui.close_menu();
+                    }
+                });
+                self.record("File", file.response.rect);
+                let view = ui.menu_button("View", |ui| {
+                    let zoom = ui.button("Zoom in");
+                    self.record("Zoom in", zoom.rect);
+                    if zoom.clicked() {
+                        self.camera.zoom = (self.camera.zoom * 1.2).min(100.);
+                    }
+                    if ui.button("Zoom out").clicked() {
+                        self.camera.zoom = (self.camera.zoom / 1.2).max(0.02);
+                    }
+                    if ui.button("Reset zoom").clicked() {
+                        self.camera.zoom = 2.;
+                    }
+                    if ui.button("Fit circuit").clicked() {
+                        self.fit = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("Fit selection").clicked() {
+                        if let Some(r) =
+                            ctx.memory(|m| m.data.get_temp::<Rect>(egui::Id::new("viewport_rect")))
+                        {
+                            self.fit_view(r, true);
+                        }
+                        ui.close_menu();
+                    }
+                });
+                self.record("View", view.response.rect);
+                if ui
+                    .add_enabled(self.editor.can_undo(), egui::Button::new("Undo"))
+                    .clicked()
+                {
+                    self.undo();
+                }
+                if ui
+                    .add_enabled(self.editor.can_redo(), egui::Button::new("Redo"))
+                    .clicked()
+                {
+                    self.redo();
+                }
+                ui.label("Ctrl +/- · Ctrl wheel · Space drag · Arrows");
+            });
+        });
+        self.record("menu", menu.response.rect);
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(&self.status);
+                if self.editor.is_dirty() {
+                    ui.label("Unsaved changes");
+                }
+                if let Some(j) = &self.job {
+                    ui.add(
+                        egui::ProgressBar::new(f32::from_bits(j.progress.load(Ordering::Relaxed)))
+                            .show_percentage(),
+                    );
+                    if ui.button("Cancel").clicked() {
+                        self.cancel();
+                        self.status = "Simulation cancelled".into();
+                    }
+                }
+            });
+        });
+        let ribbon = egui::SidePanel::left("ribbon")
+            .exact_width(92.)
+            .resizable(false)
+            .show(ctx, |ui| {
+                for (action, label) in [
+                    (Action::Select, "Select"),
+                    (Action::Add, "Add"),
+                    (Action::Delete, "Delete"),
+                    (Action::Edit, "Edit"),
+                ] {
+                    let r = ui.selectable_label(self.action == action, label);
+                    let r = if action == Action::Select {
+                        r.on_hover_text("Click to select; drag cells to move (snapped)")
+                    } else {
+                        r
+                    };
+                    self.record(label, r.rect);
+                    if r.clicked() {
+                        self.set_action(action);
+                    }
+                }
+            });
+        self.record("ribbon", ribbon.response.rect);
+        let panel = egui::SidePanel::right("properties")
+            .default_width(310.)
+            .resizable(true)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.heading("Circuit");
+                    ui.label(format!("{} cells", self.editor.design().cells.len()));
+                    for (i, l) in self.editor.design().layers.iter().enumerate() {
+                        ui.checkbox(&mut self.show_layers[i], &l.name);
+                    }
+                    egui::ComboBox::from_label("Cell layer")
+                        .selected_text(self.layer.to_string())
+                        .show_ui(ui, |ui| {
+                            for (i, l) in self.editor.design().layers.iter().enumerate() {
+                                ui.selectable_value(&mut self.layer, i, &l.name);
+                            }
+                        });
+                    egui::ComboBox::from_label("Snap grid")
+                        .selected_text(format!("{} nm", self.grid().spacing))
+                        .show_ui(ui, |ui| {
+                            for (i, g) in self.grids.iter().enumerate() {
+                                ui.selectable_value(
+                                    &mut self.grid_index,
+                                    i,
+                                    format!(
+                                        "{}: ({}, {}) / {} nm",
+                                        i, g.origin_x, g.origin_y, g.spacing
+                                    ),
+                                );
+                            }
+                        });
+                    if self.grids.len() == 1 {
+                        ui.label("Snap uses substrate origin/spacing; empty documents use 20 nm.");
+                    }
+                    if let Some(c) = self
+                        .selected()
+                        .and_then(|id| self.editor.design().cell(id).ok())
+                    {
+                        ui.separator();
+                        ui.label(format!(
+                            "{} · {:?} · phase {}",
+                            c.identifier(),
+                            c.function,
+                            c.clock
+                        ));
+                        ui.label(format!("({:.3}, {:.3}) nm", c.x, c.y));
+                        ui.horizontal(|ui| {
+                            ui.label("Δx");
+                            ui.add(egui::DragValue::new(&mut self.dx).speed(0.1));
+                            ui.label("Δy");
+                            ui.add(egui::DragValue::new(&mut self.dy).speed(0.1));
+                        });
+                        if ui.button("Move selected (snapped nm)").clicked() {
+                            self.move_selected();
+                        }
+                        if ui.button("Delete selection").clicked() {
+                            self.delete_selected();
+                        }
+                    }
+                    if matches!(self.action, Action::Add | Action::Edit) {
+                        ui.separator();
+                        ui.heading(if self.action == Action::Add {
+                            "New cell properties"
+                        } else {
+                            "Edit selection"
+                        });
+                        egui::ComboBox::from_label("Role")
+                            .selected_text(format!("{:?}", self.draft_function))
+                            .show_ui(ui, |ui| {
+                                for role in [
+                                    Function::Normal,
+                                    Function::Input,
+                                    Function::Output,
+                                    Function::Fixed,
+                                ] {
+                                    ui.selectable_value(
+                                        &mut self.draft_function,
+                                        role,
+                                        format!("{role:?}"),
+                                    );
+                                }
+                            });
+                        ui.horizontal(|ui| {
+                            ui.label("Phase");
+                            ui.add(egui::DragValue::new(&mut self.draft_clock).range(0..=3));
+                        });
+                        let label = ui.add(
+                            egui::TextEdit::singleline(&mut self.draft_label)
+                                .id(egui::Id::new("cell_label")),
+                        );
+                        self.record("label", label.rect);
+                        ui.checkbox(
+                            &mut self.draft_set_polarization,
+                            "Set serialized polarization",
+                        );
+                        ui.add_enabled(
+                            self.draft_set_polarization,
+                            egui::DragValue::new(&mut self.draft_polarization)
+                                .range(-1.0..=1.0)
+                                .speed(0.01),
+                        );
+                        ui.label("Dots show saved charge, not a simulated state.");
+                        if self.action == Action::Edit
+                            && ui
+                                .add_enabled(
+                                    !self.editor.selection().is_empty(),
+                                    egui::Button::new("Apply properties"),
+                                )
+                                .clicked()
+                        {
+                            self.apply_properties();
+                        }
+                    }
+                    ui.separator();
+                    let heading = ui.heading("Simulation");
+                    self.record("Simulation heading", heading.rect);
+                    ui.add_enabled_ui(!busy, |ui| {
+                        egui::ComboBox::from_label("Engine")
+                            .selected_text(
+                                [
+                                    "Bistable approximation",
+                                    "Coherence vector (not ported)",
+                                    "Energy dissipation (not ported)",
+                                ][self.engine],
+                            )
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.engine, 0, "Bistable approximation");
+                                ui.selectable_value(&mut self.engine, 1, "Coherence vector");
+                                ui.selectable_value(
+                                    &mut self.engine,
+                                    2,
+                                    "Coherence vector + energy",
+                                );
+                            });
+                        if self.engine != 0 {
+                            ui.label("This engine is not implemented in the alpha.");
+                        } else {
+                            ui.label("Exhaustive input mode (vector mode via CLI)");
+                            ui.horizontal(|ui| {
+                                ui.label("Samples");
+                                ui.add(
+                                    egui::DragValue::new(&mut self.config.samples)
+                                        .range(4..=10_000_000),
+                                );
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Radius (nm)");
+                                ui.add(
+                                    egui::DragValue::new(&mut self.config.radius).speed(0.5_f32),
+                                );
+                            });
+                            ui.collapsing("Advanced parameters", |ui| {
+                                macro_rules! f {
+                                    ($label:expr,$field:ident,$speed:expr) => {
+                                        ui.horizontal(|ui| {
+                                            ui.label($label);
+                                            ui.add(
+                                                egui::DragValue::new(&mut self.config.$field)
+                                                    .speed($speed),
+                                            );
+                                        });
+                                    };
+                                }
+                                f!("Tolerance", tolerance, 0.0001_f32);
+                                f!("Relative permittivity", epsilon_r, 0.1_f32);
+                                f!("Clock high (J)", clock_high, 1e-23);
+                                f!("Clock low (J)", clock_low, 1e-24);
+                                f!("Clock shift (J)", clock_shift, 1e-24);
+                                f!("Amplitude factor", amplitude, 0.1_f32);
+                                f!("Layer separation (nm)", layer_separation, 0.1_f32);
+                                ui.horizontal(|ui| {
+                                    ui.label("Max iterations");
+                                    ui.add(egui::DragValue::new(&mut self.config.max_iterations));
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("Seed");
+                                    ui.add(egui::DragValue::new(&mut self.config.seed));
+                                });
+                                ui.checkbox(&mut self.config.randomize, "Randomize order");
+                                ui.checkbox(
+                                    &mut self.config.legacy_convergence,
+                                    "Legacy convergence behavior",
+                                );
+                                if ui.button("Reset defaults").clicked() {
+                                    self.config = Config::default();
+                                }
+                            });
+                            if ui
+                                .add_enabled(
+                                    !self.editor.design().cells.is_empty(),
+                                    egui::Button::new("Run simulation"),
+                                )
+                                .clicked()
+                            {
+                                self.start();
+                            }
+                        }
+                    });
+                    if let Some(s) = &self.result {
+                        ui.separator();
+                        ui.heading("Results");
+                        ui.label(format!(
+                            "{} samples · {} unconverged",
+                            s.samples, s.unconverged
+                        ));
+                        if ui.button("Export CSV…").clicked() {
+                            if let Some(p) = rfd::FileDialog::new()
+                                .set_file_name("traces.csv")
+                                .save_file()
+                            {
+                                match std::fs::File::create(p)
+                                    .map_err(|e| e.to_string())
+                                    .and_then(|f| s.write_csv(std::io::BufWriter::new(f)))
+                                {
+                                    Ok(()) => self.status = "Exported traces".into(),
+                                    Err(e) => self.status = e,
+                                }
+                            }
+                        }
+                        for t in &s.traces {
+                            ui.label(format!("c{:04} {}", t.id, t.label));
+                            let (rect, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), 70.),
+                                egui::Sense::hover(),
+                            );
+                            let painter = ui.painter_at(rect);
+                            painter.rect_filled(rect, 0., Color32::from_gray(22));
+                            let n = t.values.len();
+                            let stride = (n / 1000).max(1);
+                            let points: Vec<_> = (0..n)
+                                .step_by(stride)
+                                .map(|i| {
+                                    Pos2::new(
+                                        rect.left()
+                                            + i as f32 / (n - 1).max(1) as f32 * rect.width(),
+                                        rect.center().y
+                                            - t.values[i] as f32 * rect.height() * 0.45_f32,
+                                    )
+                                })
+                                .collect();
+                            painter.add(egui::Shape::line(
+                                points,
+                                Stroke::new(1.2_f32, Color32::LIGHT_GREEN),
+                            ));
+                        }
+                    }
+                });
+            });
+        self.record("simulation", panel.response.rect);
+        let canvas = egui::CentralPanel::default().show(ctx, |ui| self.viewport(ui));
+        ctx.memory_mut(|m| {
+            m.data
+                .insert_temp(egui::Id::new("viewport_rect"), canvas.response.rect)
+        });
+        self.invalidate_stale();
+    }
+}
+impl Drop for App {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.ui(ctx);
+    }
+}
+fn main() -> eframe::Result<()> {
+    let mut app = App::default();
+    if let Some(path) = std::env::args_os().nth(1) {
+        app.load(PathBuf::from(path));
+    }
+    eframe::run_native(
+        "QCADesigner-RS (alpha)",
+        eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default().with_inner_size([1200., 800.]),
+            ..Default::default()
+        },
+        Box::new(move |_| Ok(Box::new(app))),
+    )
+}

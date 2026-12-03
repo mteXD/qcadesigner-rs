@@ -1,0 +1,23 @@
+[package]
+name = "qcadesigner-rs"
+version = "0.1.0-alpha.1"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Experimental native Rust QCA circuit editor and bistable simulator"
+
+[features]
+default = []
+gui = ["dep:eframe", "dep:rfd"]
+
+[dependencies]
+eframe = { version = "0.31.1", optional = true }
+rfd = { version = "0.15.3", optional = true }
+
+[[bin]]
+name = "qca"
+path = "src/bin/qca.rs"
+
+[[bin]]
+name = "qca-gui"
+path = "src/bin/gui.rs"
+required-features = ["gui"]

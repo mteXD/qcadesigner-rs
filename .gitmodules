@@ -1,0 +1,4 @@
+[submodule "reference/QCADesigner-E"]
+	path = reference/QCADesigner-E
+	url = https://github.com/mteXD/QCADesigner-E.git
+	branch = fix-build-and-dialog

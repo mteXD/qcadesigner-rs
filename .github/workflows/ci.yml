@@ -1,0 +1,46 @@
+name: Rust CI
+on: [push, pull_request]
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --release --all-targets --no-default-features -- -D warnings
+      - run: cargo test --all-targets --no-default-features
+      - run: cargo test --release --all-targets --no-default-features
+      - run: cargo run --bin qca -- inspect examples/wire.qca
+      - run: cargo run --bin qca -- simulate examples/wire.qca --samples 256 --output /tmp/traces.csv
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libudev-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev
+      - run: cargo check --features gui --bin qca-gui
+      - run: cargo test --features gui --all-targets
+      - run: cargo test --release --features gui --all-targets
+      - run: cargo clippy --features gui --all-targets -- -D warnings
+      - run: cargo clippy --release --features gui --all-targets -- -D warnings
+  upstream-reference:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libglib2.0-dev
+      - run: python3 -m unittest discover -s tools/reference -p 'test_*.py' -v
+      - run: python3 tools/reference/regenerate.py --portable-check --build-dir /tmp/qca-reference-ci
+      - run: cargo test --test numerical
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upstream-reference-build
+          path: /tmp/qca-reference-ci

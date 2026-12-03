@@ -1,0 +1,14 @@
+[BISTABLE_OPTIONS]
+number_of_samples=1280
+animate_simulation=FALSE
+convergence_tolerance=0.001
+radius_of_effect=65
+epsilonR=12.9
+clock_high=9.8e-22
+clock_low=3.8e-23
+clock_shift=0
+clock_amplitude_factor=2
+max_iterations_per_sample=100
+layer_separation=11.5
+randomize_cells=FALSE
+[#BISTABLE_OPTIONS]
