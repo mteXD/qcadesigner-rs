@@ -182,3 +182,5 @@ The follow-up adds native drawing labels, editable clock regions with explicit p
 Native substrate bounds and snap-grid editing have a verified lossless checkpoint. See [substrate compatibility and checks](PORTING.md#native-substrate-checkpoint). The ruler and multi-page compositor remain open.
 
 Native ruler editing and legacy file round-tripping are verified. See the [ruler checkpoint](PORTING.md#native-ruler-checkpoint). The multipage compositor remains open.
+
+The [tiled print checkpoint](PORTING.md#tiled-print-checkpoint) adds fit-to-grid pages in the GUI and CLI. Fixed-scale sizing, custom margins and per-layer print options remain open.

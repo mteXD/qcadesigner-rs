@@ -23,6 +23,7 @@ qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|rename-lay
 qca graph-csv GRAPH --output traces.csv
 qca inspect CIRCUIT.qca [--annotations true]
 qca print CIRCUIT.qca --output PAGE.html [--landscape true --monochrome true --letter true]
+  --pages COLSxROWS [--page-order across|down --center true|false] tiles at a common scale.
 qca edit CIRCUIT --op add-annotation|set-annotation|remove-annotation|apply-region --output NEW.qca
   Add/set: --x NM --y NM --width NM --height NM, plus --label TEXT, --phase 0..3, --grid-spacing NM, or --ruler true.
   Set/remove/apply: --annotation N. Apply supports optional --layer N.
@@ -156,15 +157,46 @@ fn run() -> Result<()> {
     }
     let mut d = Design::load(&a[1])?;
     if a[0] == "print" {
-        if m.keys()
-            .any(|k| !["output", "landscape", "monochrome", "letter"].contains(&k.as_str()))
-        {
+        if m.keys().any(|k| {
+            ![
+                "output",
+                "landscape",
+                "monochrome",
+                "letter",
+                "pages",
+                "page-order",
+                "center",
+            ]
+            .contains(&k.as_str())
+        }) {
             return Err("unknown print option".into());
         }
+        use qcadesigner_rs::print::{PageOrder, Tiles};
+        if !m.contains_key("pages") && (m.contains_key("page-order") || m.contains_key("center")) {
+            return Err("--page-order and --center require --pages".into());
+        }
+        let tiles = m
+            .get("pages")
+            .map(|pages| {
+                let (columns, rows) = pages.split_once('x').ok_or("expected --pages COLSxROWS")?;
+                let order = match m.get("page-order").map(String::as_str).unwrap_or("across") {
+                    "across" => PageOrder::Across,
+                    "down" => PageOrder::Down,
+                    _ => return Err("expected --page-order across or down".into()),
+                };
+                Ok::<_, String>(Tiles {
+                    columns: columns.parse().map_err(|_| "invalid column count")?,
+                    rows: rows.parse().map_err(|_| "invalid row count")?,
+                    center: parse(&m, "center", true)?,
+                    order,
+                })
+            })
+            .transpose()?;
         let options = qcadesigner_rs::print::Options {
             landscape: parse(&m, "landscape", false)?,
             monochrome: parse(&m, "monochrome", false)?,
             letter: parse(&m, "letter", false)?,
+            tiles,
         };
         let title = std::path::Path::new(&a[1])
             .file_name()

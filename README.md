@@ -144,3 +144,11 @@ Design, graph, and vector-table dialogs accept paths directly and also offer Bro
 The Drawing panel also edits native substrate bounds and snap spacing. To add a substrate from the CLI, use `qca edit DESIGN.qca --op add-annotation --x 0 --y 0 --width 220 --height 80 --grid-spacing 20 --output WITH-GRID.qca`. Use `inspect --annotations true` to find an existing substrate's ID before updating it with `set-annotation`.
 
 Choose **Drawing → Ruler** to capture two canvas points or enter ruler bounds in nanometers. Horizontal and vertical rulers can use zero height or zero width. The CLI equivalent is `qca edit DESIGN.qca --op add-annotation --ruler true --x 0 --y 25 --width 80 --height 0 --output MEASURED.qca`. Use the annotation ID with `set-annotation` to move or resize it.
+
+**Tiled printing.** In **File → Print-ready page**, enable **Tile across sheets** and choose the grid. All sheets use the same fitting scale. The default order is across rows, and centering applies to the whole assembled grid. Open the exported HTML in a browser and use Print or Save as PDF.
+
+```sh
+qca print DESIGN.qca --pages 2x3 --page-order down --center true --output TILE-SET.html
+```
+
+Omit `--pages` for the single-page default. An explicit grid can contain up to 64 sheets.

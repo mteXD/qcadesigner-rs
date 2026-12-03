@@ -560,3 +560,86 @@ fn cli_edits_native_ruler_fixture() {
     );
     assert_eq!(design.cells.len(), 4);
 }
+
+#[test]
+fn print_tiles_preserve_default_and_split_an_oversized_design_deterministically() {
+    fn views(html: &str) -> Vec<[f64; 4]> {
+        html.match_indices("viewBox=\"")
+            .map(|(i, tag)| {
+                let value = html[i + tag.len()..].split('"').next().unwrap();
+                value
+                    .split_whitespace()
+                    .map(|n| n.parse().unwrap())
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap()
+            })
+            .collect()
+    }
+
+    let scratch = Scratch::new();
+    let path = |name| scratch.0.join(name).to_str().unwrap().to_owned();
+    let design = path("long.qca");
+    let single = path("single.html");
+    let tiled = path("tiled.html");
+    let repeat = path("repeat.html");
+    let normal = "tests/reference/wire.qca";
+    for args in [
+        vec![
+            "move", normal, "--cell", "c0004", "--dx", "540", "--dy", "0", "--output", &design,
+        ],
+        vec!["print", normal, "--output", &single],
+        vec![
+            "print",
+            &design,
+            "--pages",
+            "2x2",
+            "--page-order",
+            "down",
+            "--center",
+            "false",
+            "--output",
+            &tiled,
+        ],
+        vec![
+            "print",
+            &design,
+            "--pages",
+            "2x2",
+            "--page-order",
+            "down",
+            "--center",
+            "false",
+            "--output",
+            &repeat,
+        ],
+    ] {
+        let run = cli(&args);
+        assert!(
+            run.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+
+    let single = fs::read_to_string(single).unwrap();
+    assert_eq!(views(&single), vec![[-15., -24., 90., 48.]]);
+    assert!(!single.contains("<section class=\"print-tile\""));
+    let html = fs::read_to_string(tiled).unwrap();
+    assert_eq!(html, fs::read_to_string(repeat).unwrap());
+    assert_eq!(html.matches("overflow=\"hidden\"").count(), 4);
+    let views = views(&html);
+    assert_eq!(views.len(), 4);
+    let [x, y, width, height] = views[0];
+    assert_eq!((x, y, width), (-15., -24., 315.));
+    assert!((height - width * 261. / 186.).abs() < 1e-10);
+    assert_eq!(views[1], [x, y + height, width, height]);
+    assert_eq!(views[2], [x + width, y, width, height]);
+    assert_eq!(views[3], [x + width, y + height, width, height]);
+    assert!(html.contains("Page 2/4 · Column 1, row 2"));
+
+    let invalid = path("invalid.html");
+    let run = cli(&["print", normal, "--pages", "65x1", "--output", &invalid]);
+    assert!(!run.status.success());
+    assert!(!std::path::Path::new(&invalid).exists());
+}

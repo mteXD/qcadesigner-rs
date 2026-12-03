@@ -1,4 +1,4 @@
-//! Single-page, browser-printable circuit drawing. Upstream print.c uses visible layers and PostScript.
+//! Browser-printable circuit drawings. Tiling follows the fit and centering math in upstream print.c.
 use crate::{
     legacy::{AnnotationKind, Bounds, Design, Function},
     Result,
@@ -19,6 +19,79 @@ pub struct Options {
     pub landscape: bool,
     pub monochrome: bool,
     pub letter: bool,
+    pub tiles: Option<Tiles>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageOrder {
+    Across,
+    Down,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Tiles {
+    pub columns: usize,
+    pub rows: usize,
+    pub center: bool,
+    pub order: PageOrder,
+}
+
+pub const MAX_TILED_PAGES: usize = 64;
+
+fn tiled_views(
+    bounds: Bounds,
+    paper: [f64; 2],
+    tiles: Tiles,
+) -> Result<Vec<(usize, usize, Bounds)>> {
+    let count = tiles
+        .columns
+        .checked_mul(tiles.rows)
+        .filter(|&n| (1..=MAX_TILED_PAGES).contains(&n))
+        .ok_or_else(|| format!("page grid must contain 1–{MAX_TILED_PAGES} sheets"))?;
+    let scale = (paper[0] * tiles.columns as f64 / bounds.width)
+        .min(paper[1] * tiles.rows as f64 / bounds.height);
+    let tile_width = paper[0] / scale;
+    let tile_height = paper[1] / scale;
+    let excess_x = (tile_width * tiles.columns as f64 - bounds.width).max(0.);
+    let excess_y = (tile_height * tiles.rows as f64 - bounds.height).max(0.);
+    let origin_x = if tiles.center {
+        bounds.x - excess_x / 2.
+    } else {
+        bounds.x
+    };
+    let origin_y = if tiles.center {
+        bounds.y - excess_y / 2.
+    } else {
+        bounds.y
+    };
+    let mut views = Vec::with_capacity(count);
+    for index in 0..count {
+        let (column, row) = match tiles.order {
+            PageOrder::Across => (index % tiles.columns, index / tiles.columns),
+            PageOrder::Down => (index / tiles.rows, index % tiles.rows),
+        };
+        let x = origin_x + tile_width * column as f64;
+        let y = origin_y + tile_height * row as f64;
+        if ![x, y, x + tile_width, y + tile_height]
+            .into_iter()
+            .all(f64::is_finite)
+            || x + tile_width <= x
+            || y + tile_height <= y
+        {
+            return Err("page grid exceeds printable coordinate range".into());
+        }
+        views.push((
+            column,
+            row,
+            Bounds {
+                x,
+                y,
+                width: tile_width,
+                height: tile_height,
+            },
+        ));
+    }
+    Ok(views)
 }
 
 pub fn write_html(
@@ -95,8 +168,18 @@ pub fn write_html(
         (false, true) => (273., 174.),
         (false, false) => (186., 261.),
     };
+    let bounds = Bounds {
+        x: lo[0] - 6.,
+        y: lo[1] - 6.,
+        width,
+        height,
+    };
+    let tiles = options
+        .tiles
+        .map(|tiles| tiled_views(bounds, [w, h], tiles))
+        .transpose()?;
     let title = escape(title);
-    let mut html=format!("<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<style>@page{{size:{paper} {orientation};margin:12mm}}body{{margin:0;color:#191919;font:12pt sans-serif}}h1{{font-size:12pt;line-height:5mm;margin:0 0 3mm;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}svg{{display:block;max-width:100%;height:auto}}@media print{{svg{{width:{w}mm;height:{h}mm;break-inside:avoid}}}}</style>\n<body><h1>{title}</h1>\n<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"Circuit drawing\" width=\"{w}mm\" height=\"{h}mm\" viewBox=\"{} {} {width} {height}\">\n",lo[0]-6.,lo[1]-6.);
+    let mut drawing = String::new();
     for a in &annotations {
         if let AnnotationKind::ClockRegion { phase } = a.kind {
             let Bounds {
@@ -106,22 +189,22 @@ pub fn write_html(
                 height,
             } = a.bounds;
             let c = color(phase);
-            writeln!(html,"<rect x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" fill=\"none\" stroke=\"{c}\" stroke-width=\"0.7\" stroke-dasharray=\"2 2\"/><text x=\"{x}\" y=\"{}\" font-size=\"4\" fill=\"{c}\">Phase {phase}</text>",y+4.).unwrap();
+            writeln!(drawing,"<rect x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" fill=\"none\" stroke=\"{c}\" stroke-width=\"0.7\" stroke-dasharray=\"2 2\"/><text x=\"{x}\" y=\"{}\" font-size=\"4\" fill=\"{c}\">Phase {phase}</text>",y+4.).unwrap();
         }
     }
     for cell in cells {
         let c = color(cell.clock);
         let (x, y) = (cell.x - cell.width / 2., cell.y - cell.height / 2.);
-        writeln!(html,"<g stroke=\"{c}\" stroke-width=\"0.55\"><rect x=\"{x}\" y=\"{y}\" width=\"{}\" height=\"{}\" fill=\"white\"/>",cell.width,cell.height).unwrap();
+        writeln!(drawing,"<g stroke=\"{c}\" stroke-width=\"0.55\"><rect x=\"{x}\" y=\"{y}\" width=\"{}\" height=\"{}\" fill=\"white\"/>",cell.width,cell.height).unwrap();
         for dot in &cell.dots {
             let radius = dot.diameter / 2.;
             let occupied = (dot.charge / 1.602176462e-19).clamp(0., 1.) * radius;
-            writeln!(html,"<circle cx=\"{}\" cy=\"{}\" r=\"{radius}\" fill=\"none\"/><circle cx=\"{}\" cy=\"{}\" r=\"{occupied}\" fill=\"{c}\" stroke=\"none\"/>", dot.x,dot.y,dot.x,dot.y).unwrap();
+            writeln!(drawing,"<circle cx=\"{}\" cy=\"{}\" r=\"{radius}\" fill=\"none\"/><circle cx=\"{}\" cy=\"{}\" r=\"{occupied}\" fill=\"{c}\" stroke=\"none\"/>", dot.x,dot.y,dot.x,dot.y).unwrap();
         }
-        html.push_str("</g>\n");
+        drawing.push_str("</g>\n");
         if !cell.label.is_empty() {
             writeln!(
-                html,
+                drawing,
                 "<text x=\"{}\" y=\"{}\" font-size=\"5\" text-anchor=\"middle\">{}</text>",
                 cell.x,
                 y - 1.,
@@ -137,7 +220,7 @@ pub fn write_html(
         };
         if !role.is_empty() {
             writeln!(
-                html,
+                drawing,
                 "<text x=\"{}\" y=\"{}\" font-size=\"4\" text-anchor=\"middle\">{role}</text>",
                 cell.x,
                 y + cell.height + 5.
@@ -155,12 +238,81 @@ pub fn write_html(
             };
             let font = a.bounds.height * 0.8;
             // Fit the drawing label into its saved world-coordinate bounds.
-            writeln!(html,"<text x=\"{}\" y=\"{}\" font-size=\"{font}\" fill=\"{ink}\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">{}</text>",a.bounds.x,a.bounds.y+font,a.bounds.width,escape(text)).unwrap();
+            writeln!(drawing,"<text x=\"{}\" y=\"{}\" font-size=\"{font}\" fill=\"{ink}\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">{}</text>",a.bounds.x,a.bounds.y+font,a.bounds.width,escape(text)).unwrap();
         }
     }
-    html.push_str("</svg></body></html>\n");
-    writer
-        .write_all(html.as_bytes())
-        .and_then(|()| writer.flush())
-        .map_err(|e| e.to_string())
+    let header=format!("<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<style>@page{{size:{paper} {orientation};margin:12mm}}body{{margin:0;color:#191919;font:12pt sans-serif}}h1{{font-size:12pt;line-height:5mm;margin:0 0 3mm;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}svg{{display:block;max-width:100%;height:auto}}@media print{{svg{{width:{w}mm;height:{h}mm;break-inside:avoid}}.print-tile:not(:last-child){{break-after:page}}}}</style>\n<body>\n");
+    let mut write = || -> std::io::Result<()> {
+        writer.write_all(header.as_bytes())?;
+        let mut page = |caption: &str,
+                        b: Bounds,
+                        tile: Option<(usize, usize)>|
+         -> std::io::Result<()> {
+            if let Some((column, row)) = tile {
+                writeln!(
+                    writer,
+                    "<section class=\"print-tile\" data-column=\"{}\" data-row=\"{}\">",
+                    column + 1,
+                    row + 1
+                )?;
+            }
+            writeln!(writer, "<h1>{caption}</h1>")?;
+            writeln!(writer,"<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"Circuit drawing\" width=\"{w}mm\" height=\"{h}mm\" overflow=\"hidden\" viewBox=\"{} {} {} {}\">",b.x,b.y,b.width,b.height)?;
+            writer.write_all(drawing.as_bytes())?;
+            writeln!(writer, "</svg>")?;
+            if tile.is_some() {
+                writeln!(writer, "</section>")?;
+            }
+            Ok(())
+        };
+        if let Some(tiles) = &tiles {
+            let total = tiles.len();
+            for (n, &(column, row, b)) in tiles.iter().enumerate() {
+                let caption = format!(
+                    "{title} · Page {}/{} · Column {}, row {}",
+                    n + 1,
+                    total,
+                    column + 1,
+                    row + 1
+                );
+                page(&caption, b, Some((column, row)))?;
+            }
+        } else {
+            page(&title, bounds, None)?;
+        }
+        writer.write_all(b"</body></html>\n")?;
+        writer.flush()
+    };
+    write().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_uses_one_scale_and_centers_the_whole_sheet_grid() {
+        let design = Bounds {
+            x: -20.,
+            y: 10.,
+            width: 900.,
+            height: 100.,
+        };
+        let tiles = Tiles {
+            columns: 3,
+            rows: 2,
+            center: true,
+            order: PageOrder::Across,
+        };
+        let views = tiled_views(design, [180., 240.], tiles).unwrap();
+        let tile = views[0].2;
+        assert_eq!(
+            (tile.x, tile.y, tile.width, tile.height),
+            (-20., -340., 300., 400.)
+        );
+        assert_eq!((views[3].0, views[3].1), (0, 1));
+        assert_eq!(views[3].2.y, 60.);
+        assert_eq!(views[5].2.x, 580.);
+        assert_eq!(views[5].2.y, 60.);
+    }
 }

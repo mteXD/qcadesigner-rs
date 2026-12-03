@@ -105,6 +105,40 @@ impl App {
                 ui.checkbox(&mut prompt.print.landscape, "Landscape");
                 ui.checkbox(&mut prompt.print.monochrome, "Monochrome");
                 ui.checkbox(&mut prompt.print.letter, "US Letter");
+                let mut tiled = prompt.print.tiles.is_some();
+                let toggle = ui.checkbox(&mut tiled, "Tile across sheets");
+                self.record("file tile", toggle.rect);
+                if toggle.changed() {
+                    prompt.print.tiles = tiled.then_some(print::Tiles {
+                        columns: 2,
+                        rows: 1,
+                        center: true,
+                        order: print::PageOrder::Across,
+                    });
+                }
+                if let Some(tiles) = &mut prompt.print.tiles {
+                    ui.horizontal(|ui| {
+                        ui.label("Columns");
+                        ui.add(
+                            egui::DragValue::new(&mut tiles.columns)
+                                .range(1..=print::MAX_TILED_PAGES),
+                        );
+                        ui.label("Rows");
+                        ui.add(
+                            egui::DragValue::new(&mut tiles.rows).range(1..=print::MAX_TILED_PAGES),
+                        );
+                    });
+                    ui.checkbox(&mut tiles.center, "Center on sheets");
+                    ui.horizontal(|ui| {
+                        ui.label("Page order");
+                        ui.selectable_value(
+                            &mut tiles.order,
+                            print::PageOrder::Across,
+                            "Across first",
+                        );
+                        ui.selectable_value(&mut tiles.order, print::PageOrder::Down, "Down first");
+                    });
+                }
             }
             let path = PathBuf::from(prompt.path.trim());
             let overwrite = prompt.action.writing() && path.exists();

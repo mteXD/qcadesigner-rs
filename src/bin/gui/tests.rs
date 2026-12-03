@@ -813,3 +813,45 @@ fn ruler_axis_aligned_pick_and_update_are_undoable() {
         60.
     );
 }
+
+#[test]
+fn print_dialog_exports_two_tiles_when_selected() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    let design = Design::parse(include_str!("../../../tests/reference/wire.qca")).unwrap();
+    app.replace_document(design, None);
+    app.prompt_file(FileAction::Print);
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let toggle = app.layout["file tile"].center();
+    click(&mut app, &ctx, toggle);
+    let path = std::env::temp_dir().join(format!("qca-gui-tiles-{}.html", std::process::id()));
+    let entry = app.layout["file path"].center();
+    click(&mut app, &ctx, entry);
+    frame(
+        &mut app,
+        &ctx,
+        vec![
+            egui::Event::Key {
+                key: Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers {
+                    ctrl: true,
+                    command: true,
+                    ..Default::default()
+                },
+            },
+            egui::Event::Text(path.to_string_lossy().into_owned()),
+        ],
+        true,
+    );
+    let submit = app.layout["file submit"].center();
+    click(&mut app, &ctx, submit);
+    let html = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("could not read {}: {e}; {}", path.display(), app.status));
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(html.matches("<section class=\"print-tile\"").count(), 2);
+    assert!(html.contains("Page 2/2 · Column 2, row 1"));
+}
