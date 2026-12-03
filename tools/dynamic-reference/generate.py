@@ -1,4 +1,4 @@
-"""Generate wire waveforms and full-cycle energy totals from the pinned C executable."""
+"""Generate dynamic waveforms, cycle totals, or selected-cell diagnostics from pinned C."""
 from pathlib import Path
 import argparse
 import csv
@@ -29,17 +29,8 @@ def generate(directory, trace_only=False):
         objects.append(obj)
     exe = work / "dynamic-runner"
     subprocess.run(["cc", "-Wl,--gc-sections", *objects, *flags, "-lm", "-o", exe], check=True)
+    capture_diagnostic(exe, work, fixture)
     if trace_only:
-        circuit = work / "wire.qca"
-        labelled_copy(fixture / "wire.qca", circuit)
-        subprocess.run([exe, circuit, "energy", "euler"], cwd=work, check=True,
-                       env={**os.environ, "QCA_REFERENCE_TRACE": "1"},
-                       capture_output=True, timeout=60)
-        rows = (work / "QCADesignerE_Diss.trace").read_text().splitlines()
-        if len(rows) != 2400 or any(len(row.split()) != 18 for row in rows):
-            raise RuntimeError("unexpected C dissipation trace shape")
-        output = fixture / "dynamic/wire-cell-2-dissipation.tsv"
-        output.write_text("".join("\t".join(row.split()) + "\n" for row in rows[::73]))
         return exe
     capture(exe, work, fixture)
     circuit = work / "vector-majority.qca"
@@ -65,6 +56,19 @@ def generate(directory, trace_only=False):
     capture(exe, work, fixture, corrected=True)
     return exe
 
+
+
+def capture_diagnostic(exe, work, fixture):
+    circuit = work / "wire.qca"
+    labelled_copy(fixture / "wire.qca", circuit)
+    subprocess.run([exe, circuit, "energy", "euler"], cwd=work, check=True,
+                   env={**os.environ, "QCA_REFERENCE_TRACE": "1"},
+                   capture_output=True, timeout=60)
+    rows = (work / "QCADesignerE_Diss.trace").read_text().splitlines()
+    if len(rows) != 2400 or any(len(row.split()) != 18 for row in rows):
+        raise RuntimeError("unexpected C dissipation trace shape")
+    output = fixture / "dynamic/wire-cell-2-dissipation.tsv"
+    output.write_text("".join("\t".join(row.split()) + "\n" for row in rows[::73]))
 
 def capture(exe, work, fixture, corrected=False):
     for name in ("wire", "inverter", "majority", "demux"):

@@ -139,4 +139,4 @@ Open **Drawing** to add or edit a standalone label or clock rectangle. Enter wor
 
 In the energy engine, select a normal or output cell in the canvas, choose **Trace cNNNN**, and run. Export the diagnostic CSV from Results. The CLI equivalents are `qca print CIRCUIT.qca --output PAGE.html`, `qca edit --op add-annotation` and `--op apply-region`, and `qca simulate --engine energy --trace-cell c0002 --diagnostic-output CELL.csv --output WAVE.csv`. Add `--diagnostic-stride N` to record every Nth step. The full command syntax is in `qca --help`.
 
-Design, graph, and vector-table dialogs accept paths directly and also offer Browse where a host picker is available. The app asks before replacing an existing export or discarding unsaved circuit changes.
+Design, graph, and vector-table dialogs accept paths directly and also offer Browse where a host picker is available. These dialogs ask before replacing a file. Document replacement and window close ask before discarding unsaved circuit changes.

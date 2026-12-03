@@ -421,3 +421,25 @@ fn selected_cell_diagnostics_agree_with_pinned_c() {
         assert!(cols[18].is_finite() && cols[19].is_finite());
     }
 }
+
+#[test]
+fn diagnostic_destination_conflict_leaves_no_waveform_file() {
+    let scratch = Scratch::new();
+    let output = scratch.0.join("same.csv");
+    let path = output.to_str().unwrap();
+    let result = cli(&[
+        "simulate",
+        "tests/reference/wire.qca",
+        "--engine",
+        "energy",
+        "--trace-cell",
+        "c0002",
+        "--output",
+        path,
+        "--diagnostic-output",
+        path,
+    ]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("multiple outputs target"));
+    assert!(!output.exists());
+}

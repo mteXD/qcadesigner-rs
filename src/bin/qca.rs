@@ -87,6 +87,41 @@ fn config(m: &BTreeMap<String, String>) -> Result<Config> {
         legacy_convergence: parse(m, "legacy-convergence", d.legacy_convergence)?,
     })
 }
+fn simulation_output_paths(m: &BTreeMap<String, String>) -> Result<()> {
+    use std::{collections::HashSet, path::Path};
+    let mut assigned = HashSet::new();
+    req(m, "output")?;
+    for key in [
+        "output",
+        "energy-output",
+        "cell-energy-output",
+        "diagnostic-output",
+    ] {
+        let Some(name) = m.get(key) else { continue };
+        let path = Path::new(name);
+        let file = path
+            .file_name()
+            .ok_or_else(|| format!("--{key} needs a filename"))?;
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let parent = parent
+            .canonicalize()
+            .map_err(|e| format!("--{key} {name}: {e}"))?;
+        let full = parent.join(file);
+        if !assigned.insert(full.clone()) {
+            return Err(format!("multiple outputs target {}", full.display()));
+        }
+        match full.symlink_metadata() {
+            Ok(_) => return Err(format!("--{key} already exists: {name}")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("--{key} {name}: {e}")),
+        }
+    }
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let a: Vec<_> = env::args().skip(1).collect();
     if a.is_empty() || a[0] == "--help" || a[0] == "help" {
@@ -277,6 +312,7 @@ fn run() -> Result<()> {
                 .map_err(|e| e.to_string())?;
         }
         "simulate" => {
+            simulation_output_paths(&m)?;
             let mut c = config(&m)?;
             if dynamic && !m.contains_key("radius-of-effect") {
                 c.radius = 80.;

@@ -698,3 +698,48 @@ fn double_click_hidden_cell_or_snapped_overlap_is_atomic() {
         assert!(app.editor.design().cells.is_empty());
     }
 }
+
+#[test]
+fn drawing_bounds_capture_does_not_place_or_move_cells() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    app.drawing.picking = true;
+    app.set_action(Action::Add);
+    frame(&mut app, &ctx, vec![], false);
+    let viewport = app.layout["viewport"];
+    let first = viewport.center() + Vec2::new(-40., -20.);
+    let second = viewport.center() + Vec2::new(20., 30.);
+    click(&mut app, &ctx, first);
+    assert!(app.drawing.picking);
+    click(&mut app, &ctx, second);
+    assert!(!app.drawing.picking);
+    assert!(app.editor.design().cells.is_empty());
+    assert_eq!(app.drawing.bounds.width, 30.);
+    assert_eq!(app.drawing.bounds.height, 25.);
+}
+
+#[test]
+fn modal_new_requires_discard_and_cancel_preserves_edits() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    app.editor.add_cell(NewCell::at(0, 0., 0.)).unwrap();
+    app.new_document();
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let submit = app.layout["file submit"].center();
+    click(&mut app, &ctx, submit);
+    assert_eq!(app.editor.design().cells.len(), 1);
+    let cancel = app.layout["file cancel"].center();
+    click(&mut app, &ctx, cancel);
+    assert!(app.file_prompt.is_none());
+    assert!(app.editor.is_dirty());
+
+    app.new_document();
+    frame(&mut app, &ctx, vec![], false);
+    let discard = app.layout["file discard"].center();
+    click(&mut app, &ctx, discard);
+    let submit = app.layout["file submit"].center();
+    click(&mut app, &ctx, submit);
+    assert!(app.editor.design().cells.is_empty());
+    assert!(!app.editor.is_dirty());
+}
