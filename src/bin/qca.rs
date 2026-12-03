@@ -32,6 +32,7 @@ Experiments: one selected cell at a time, circular Cartesian grid, --max-cases (
   --threshold (default 0.5). Explicit --cycles and --phase are mandatory; validate them for your circuit.
 simulate --engine bistable|coherence|energy; --vector-table FILE loads a native input mask and vectors.
 simulate --format csv|qcad selects the waveform file format.
+  --verify-phase FRACTION --truth-table TABLE --cycles N [--threshold 0.5] checks the last cycle of each row.
 Coherence/energy: --duration SEC --time-step SEC --temperature K --relaxation SEC --method euler|rk4.
 Energy: --energy-output FILE --cell-energy-output FILE --clock-period SEC --input-period SEC --slope-time SEC
   --clock-type gaussian|cosine|ramp --zero-mode true|false. Energy CSV reports complete cycles in eV."#;
@@ -151,7 +152,7 @@ fn run() -> Result<()> {
         "inspect" => {}
         "move" => allowed.extend(["cell", "dx", "dy", "output"]),
         "simulate" => {
-            allowed.extend(["vector-table", "format"]);
+            allowed.extend(["vector-table", "format", "verify-phase", "threshold"]);
             if dynamic {
                 allowed.retain(|k| {
                     ![
@@ -171,7 +172,7 @@ fn run() -> Result<()> {
                 ]);
             }
             if engine == "energy" {
-                allowed.retain(|k| *k != "amplitude" && *k != "cycles");
+                allowed.retain(|k| *k != "amplitude");
                 allowed.extend([
                     "energy-output",
                     "cell-energy-output",
@@ -235,6 +236,29 @@ fn run() -> Result<()> {
             if m.contains_key("truth-table") && m.contains_key("vector-table") {
                 return Err("choose one input table".into());
             }
+            let verify = m
+                .get("verify-phase")
+                .map(|phase| {
+                    let verification = Verification {
+                        phase: phase.parse().map_err(|_| "invalid --verify-phase")?,
+                        cycles_per_row: req(&m, "cycles")?
+                            .parse()
+                            .map_err(|_| "invalid --cycles")?,
+                        threshold: parse(&m, "threshold", 0.5)?,
+                    };
+                    verification.validate()?;
+                    Ok::<_, String>(verification)
+                })
+                .transpose()?;
+            if (verify.is_some() && !m.contains_key("truth-table"))
+                || (m.contains_key("threshold") && verify.is_none())
+            {
+                return Err("--verify-phase requires --truth-table and --cycles. --threshold requires --verify-phase".into());
+            }
+            if engine == "energy" && verify.is_none() && m.contains_key("cycles") {
+                return Err("energy determines its clock from --clock-period. Use --cycles with --verify-phase".into());
+            }
+            let mut truth = None;
             let graph_design = (m.get("format").is_some_and(|v| v == "qcad")).then(|| d.clone());
             let inputs = if let Some(path) = m.get("vector-table") {
                 let table = VectorTable::parse(
@@ -246,10 +270,12 @@ fn run() -> Result<()> {
                 inputs
             } else if let Some(p) = m.get("truth-table") {
                 let t = TruthTable::parse(&d, &fs::read_to_string(p).map_err(|e| e.to_string())?)?;
-                Inputs::Vectors {
-                    rows: t.inputs,
+                let inputs = Inputs::Vectors {
+                    rows: t.inputs.clone(),
                     cycles_per_row: parse(&m, "cycles", 1)?,
-                }
+                };
+                truth = Some(t);
+                inputs
             } else {
                 Inputs::Exhaustive
             };
@@ -278,10 +304,29 @@ fn run() -> Result<()> {
                     "rk4" => Method::ComponentRk4,
                     v => return Err(format!("invalid integration method {v}")),
                 };
+                if let (true, Some(check), Some(table)) = (opt.energy, &verify, &truth) {
+                    let duration =
+                        opt.period * check.cycles_per_row as f64 * table.inputs.len() as f64;
+                    if (opt.duration - duration).abs() > opt.dt / 2. {
+                        return Err(format!("energy truth verification needs --duration {duration:.12e} for this clock period, cycle count and table"));
+                    }
+                }
                 coherence::simulate(&d, &c, &opt, &inputs, None, |_| {})?
             } else {
                 sim::simulate(&d, &c, &inputs, None, |_| {})?
             };
+            if let (Some(check), Some(table)) = (verify, truth) {
+                if s.unconverged > 0 {
+                    return Err(format!(
+                        "truth verification encountered {} unconverged samples",
+                        s.unconverged
+                    ));
+                }
+                if let Some(reason) = check.first_failure(&s, &table)? {
+                    return Err(reason);
+                }
+                eprintln!("Verified {} truth-table rows", table.inputs.len());
+            }
             let path = req(&m, "output")?;
             let format = m.get("format").map(String::as_str).unwrap_or("csv");
             if !matches!(format, "qcad" | "csv") {

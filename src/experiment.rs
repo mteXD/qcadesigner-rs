@@ -97,6 +97,9 @@ impl Verification {
         Ok(())
     }
     pub fn verify(&self, s: &Simulation, t: &TruthTable) -> Result<bool> {
+        Ok(self.first_failure(s, t)?.is_none())
+    }
+    pub fn first_failure(&self, s: &Simulation, t: &TruthTable) -> Result<Option<String>> {
         self.validate()?;
         let rows = t.outputs.len();
         for (r, expected) in t.outputs.iter().enumerate() {
@@ -114,11 +117,15 @@ impl Verification {
                         v > -self.threshold
                     })
                 {
-                    return Ok(false);
+                    return Ok(Some(format!(
+                        "truth row {}, sample {idx}: c{id:04} expected {}, polarization {v:.8}",
+                        r + 1,
+                        usize::from(bit)
+                    )));
                 }
             }
         }
-        Ok(true)
+        Ok(None)
     }
 }
 #[derive(Clone, Debug)]

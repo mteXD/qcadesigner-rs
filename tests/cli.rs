@@ -245,3 +245,27 @@ fn energy_outputs_list_excluded_cells_and_sum_included_cells() {
         assert!((bath - cell_sum).abs() < 1e-14);
     }
 }
+
+#[test]
+fn cli_truth_verification_reports_real_demux_failure() {
+    let scratch = Scratch::new();
+    let output = scratch.0.join("failed.csv");
+    let result = cli(&[
+        "simulate",
+        "circuit.qca",
+        "--randomize",
+        "false",
+        "--truth-table",
+        "demux-truth.csv",
+        "--cycles",
+        "4",
+        "--verify-phase",
+        "0.375",
+        "--output",
+        output.to_str().unwrap(),
+    ]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr)
+        .contains("truth row 3, sample 9100: c0004 expected 1"));
+    assert!(!output.exists());
+}
