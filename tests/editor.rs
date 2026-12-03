@@ -323,3 +323,21 @@ fn savepoint_only_changes_after_successful_save() {
     assert!(e.is_dirty());
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn imports_pre_v2_cell_and_upgrades_on_save() {
+    let mut text=String::from("[VERSION]\nqcadesigner_version=1.0\n[#VERSION]\n[DESIGN_OPTIONS]\ngrid_spacing=15\n[#DESIGN_OPTIONS]\n[QCELL]\nx=10\ny=20\ncell_width=18\ncell_height=18\nclock=1\nis_input=1\nlabel=In\nnumber_of_dots=4\n");
+    for (x, y) in [(5.5, 15.5), (14.5, 15.5), (14.5, 24.5), (5.5, 24.5)] {
+        text.push_str(&format!(
+            "[QDOT]\nx={x}\ny={y}\ndiameter=5\ncharge=8.01088231e-20\n[#QDOT]\n"
+        ));
+    }
+    text.push_str("[#QCELL]\n");
+    let design = Design::parse(&text).unwrap();
+    assert_eq!(design.cell(1).unwrap().label, "In");
+    assert_eq!(design.cell(1).unwrap().function, Function::Input);
+    assert_eq!(design.substrate_grids().unwrap(), vec![(0., 0., 15.)]);
+    let copy = Design::parse(&design.text()).unwrap();
+    assert_eq!(copy.cell(1).unwrap().dots[3].y, 24.5);
+    assert!(Design::parse(&text.replace("[#QDOT]", "")).is_err());
+}

@@ -1,0 +1,98 @@
+use super::*;
+use qcadesigner_rs::legacy::{CellEdit, Function, NewCell};
+type Options = BTreeMap<String, String>;
+fn required<T: std::str::FromStr>(m: &Options, k: &str) -> Result<T> {
+    req(m, k)?.parse().map_err(|_| format!("invalid --{k}"))
+}
+fn ids(m: &Options) -> Result<Vec<usize>> {
+    req(m, "cells")?.split(',').map(id).collect()
+}
+fn layer(m: &Options, k: &str) -> Result<usize> {
+    required::<usize>(m, k)?
+        .checked_sub(1)
+        .ok_or_else(|| format!("--{k} starts at 1"))
+}
+fn props(m: &Options) -> Result<CellEdit> {
+    Ok(CellEdit {
+        clock: m.get("clock").map(|_| required(m, "clock")).transpose()?,
+        function: m
+            .get("role")
+            .map(|s| match s.as_str() {
+                "input" => Ok(Function::Input),
+                "output" => Ok(Function::Output),
+                "fixed" => Ok(Function::Fixed),
+                "normal" => Ok(Function::Normal),
+                _ => Err("unknown --role".to_string()),
+            })
+            .transpose()?,
+        label: m.get("label").cloned(),
+        polarization: m
+            .get("polarization")
+            .map(|_| required(m, "polarization"))
+            .transpose()?,
+    })
+}
+pub(super) fn run(d: &mut Design, m: &Options) -> Result<()> {
+    let op = req(m, "op")?;
+    let allowed: &[&str] = match op.as_str() {
+        "add" => &["x", "y", "layer", "role", "clock", "label", "polarization"],
+        "set" => &["cells", "role", "clock", "label", "polarization"],
+        "delete" => &["cells"],
+        "rotate" => &["cells", "degrees"],
+        "copy" => &["cells", "dx", "dy", "layer"],
+        "add-layer" | "remove-bus" => &["name"],
+        "move-layer" => &["layer", "to"],
+        "add-bus" => &["name", "cells"],
+        _ => return Err(format!("unknown edit operation {op}")),
+    };
+    for k in m.keys() {
+        if !matches!(k.as_str(), "output" | "op") && !allowed.contains(&k.as_str()) {
+            return Err(format!("unexpected --{k} for edit {op}"));
+        }
+    }
+    match op.as_str() {
+        "add" => {
+            let mut cell = NewCell::at(layer(m, "layer")?, required(m, "x")?, required(m, "y")?);
+            cell.properties = props(m)?;
+            d.add_cell(cell)?;
+        }
+        "set" => {
+            if !["role", "clock", "label", "polarization"]
+                .iter()
+                .any(|k| m.contains_key(*k))
+            {
+                return Err("set requires a property".into());
+            }
+            for i in ids(m)? {
+                d.edit_cell(i, props(m)?)?;
+            }
+        }
+        "delete" => d.delete_cells(&ids(m)?)?,
+        "rotate" => d.rotate_dots(&ids(m)?, required(m, "degrees")?)?,
+        "copy" => {
+            let clip = d.copy_cells(&ids(m)?)?;
+            d.paste(
+                &clip,
+                layer(m, "layer")?,
+                required(m, "dx")?,
+                required(m, "dy")?,
+            )?;
+        }
+        "add-layer" => {
+            d.add_layer(&req(m, "name")?)?;
+        }
+        "move-layer" => d.move_layer(layer(m, "layer")?, layer(m, "to")?)?,
+        "add-bus" => d.define_bus(&req(m, "name")?, &ids(m)?)?,
+        "remove-bus" => d.remove_bus(&req(m, "name")?)?,
+        _ => unreachable!(),
+    }
+    write_new_design(d, m)
+}
+pub(super) fn write_new_design(d: &Design, m: &Options) -> Result<()> {
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(req(m, "output")?)
+        .map_err(|e| e.to_string())?;
+    f.write_all(d.text().as_bytes()).map_err(|e| e.to_string())
+}

@@ -284,9 +284,23 @@ impl App {
             if !self.visible(c.layer) {
                 continue;
             }
+            let rendered = self
+                .result
+                .as_ref()
+                .filter(|_| self.show_trace_charge)
+                .and_then(|s| s.trace(c.id).ok())
+                .map(|trace| {
+                    let mut cell = c.clone();
+                    let p =
+                        trace.values[self.graph_sample.min(trace.values.len() - 1)].clamp(-1., 1.);
+                    for (i, dot) in cell.dots.iter_mut().enumerate() {
+                        dot.charge = 0.801088231e-19 * (if i % 2 == 0 { 1. + p } else { 1. - p });
+                    }
+                    cell
+                });
             presentation::paint_cell(
                 &p,
-                c,
+                rendered.as_ref().unwrap_or(c),
                 &self.camera,
                 r,
                 self.editor.selection().contains(&c.id),

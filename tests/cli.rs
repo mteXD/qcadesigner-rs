@@ -102,3 +102,71 @@ fn cli_deterministic_demux_matches_c_and_protects_results() {
     .status
     .success());
 }
+
+#[test]
+fn native_vectors_bus_edits_and_graph_roundtrip_through_cli() {
+    let scratch = Scratch::new();
+    let path = |name| scratch.0.join(name).to_str().unwrap().to_owned();
+    let circuit = "tests/reference/majority.qca";
+    let bus = path("bus.qca");
+    let rotated = path("rotated.qca");
+    let graph = path("waveforms.sim");
+    let csv = path("waveforms.csv");
+    let vt = path("input.vt");
+    fs::write(&vt, "%%VECTOR TABLE%%\n# A B C\n101\n000\n101\n").unwrap();
+    for args in [
+        vec![
+            "edit",
+            circuit,
+            "--op",
+            "add-bus",
+            "--name",
+            "signals",
+            "--cells",
+            "c0003,c0001",
+            "--output",
+            &bus,
+        ],
+        vec![
+            "edit",
+            &bus,
+            "--op",
+            "rotate",
+            "--cells",
+            "c0002",
+            "--degrees",
+            "45",
+            "--output",
+            &rotated,
+        ],
+        vec![
+            "simulate",
+            &rotated,
+            "--engine",
+            "coherence",
+            "--duration",
+            "2.4e-13",
+            "--vector-table",
+            &vt,
+            "--format",
+            "qcad",
+            "--output",
+            &graph,
+            "--randomize",
+            "false",
+        ],
+        vec!["graph-csv", &graph, "--output", &csv],
+    ] {
+        let result = cli(&args);
+        assert!(
+            result.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    let contents = fs::read_to_string(&graph).unwrap();
+    let parsed = qcadesigner_rs::graph::Graph::parse(&contents).unwrap();
+    assert_eq!(parsed.traces.len(), 3);
+    assert!(contents.contains("[BUS_DATA]\n1 0\n"));
+    assert_eq!(fs::read_to_string(csv).unwrap().lines().count(), 2401);
+}

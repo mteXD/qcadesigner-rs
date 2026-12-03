@@ -10,7 +10,16 @@ use std::{
     env, fs,
     io::{self, BufWriter, Write},
 };
+#[path = "qca/edit.rs"]
+mod edit;
 const HELP: &str = r#"QCADesigner-RS experimental CLI
+qca new --output empty.qca
+qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|add-bus|remove-bus --output NEW.qca
+  add --layer 1 --x NM --y NM; set --cells ID,... [--clock 0..3 --role input|output|fixed|normal
+  --label TEXT --polarization P]; delete --cells IDS; rotate --cells IDS --degrees N;
+  copy --cells IDS --layer N --dx NM --dy NM; add-layer --name NAME; move-layer --layer N --to N;
+  add-bus --name NAME --cells IDS (in bit order); remove-bus --name NAME.
+qca graph-csv GRAPH --output traces.csv
 qca inspect CIRCUIT.qca
 qca move CIRCUIT.qca --cell c0001 --dx 2.5 --dy -1 --output modified.qca
 qca simulate CIRCUIT.qca --output traces.csv [--samples 12800] [--truth-table truth.csv --cycles 4]
@@ -21,6 +30,7 @@ Simulation options: --samples, --tolerance, --radius-of-effect, --epsilon-r, --c
 Experiments: one selected cell at a time, circular Cartesian grid, --max-cases (default 1000),
   --threshold (default 0.5). Explicit --cycles and --phase are mandatory; validate them for your circuit.
 simulate --engine bistable|coherence|energy; --vector-table FILE loads a native input mask and vectors.
+simulate --format csv|qcad selects the waveform file format.
 Coherence/energy: --duration SEC --time-step SEC --temperature K --relaxation SEC --method euler|rk4.
 Energy: --energy-output FILE --clock-period SEC --input-period SEC --slope-time SEC
   --clock-type gaussian|cosine|ramp --zero-mode true|false. Energy CSV reports complete cycles in eV."#;
@@ -76,11 +86,36 @@ fn run() -> Result<()> {
         println!("{HELP}");
         return Ok(());
     }
+    if a[0] == "new" {
+        let m = opt(&a[1..])?;
+        if m.len() != 1 {
+            return Err("new requires only --output".into());
+        }
+        return edit::write_new_design(&Design::empty(), &m);
+    }
     if a.len() < 2 {
         return Err("missing circuit path".into());
     }
-    let mut d = Design::load(&a[1])?;
     let m = opt(&a[2..])?;
+    if a[0] == "graph-csv" {
+        if m.len() != 1 {
+            return Err("graph-csv requires only --output FILE".into());
+        }
+        let graph = qcadesigner_rs::graph::Graph::parse(
+            &fs::read_to_string(&a[1]).map_err(|e| e.to_string())?,
+        )?;
+        return graph.write_csv(BufWriter::new(
+            fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(req(&m, "output")?)
+                .map_err(|e| e.to_string())?,
+        ));
+    }
+    let mut d = Design::load(&a[1])?;
+    if a[0] == "edit" {
+        return edit::run(&mut d, &m);
+    }
     let engine = m.get("engine").map(String::as_str).unwrap_or("bistable");
     let dynamic = matches!(engine, "coherence" | "energy");
     if !dynamic && engine != "bistable" {
@@ -115,7 +150,7 @@ fn run() -> Result<()> {
         "inspect" => {}
         "move" => allowed.extend(["cell", "dx", "dy", "output"]),
         "simulate" => {
-            allowed.push("vector-table");
+            allowed.extend(["vector-table", "format"]);
             if dynamic {
                 allowed.retain(|k| {
                     ![
@@ -198,6 +233,7 @@ fn run() -> Result<()> {
             if m.contains_key("truth-table") && m.contains_key("vector-table") {
                 return Err("choose one input table".into());
             }
+            let graph_design = (m.get("format").is_some_and(|v| v == "qcad")).then(|| d.clone());
             let inputs = if let Some(path) = m.get("vector-table") {
                 let table = VectorTable::parse(
                     &fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?,
@@ -245,13 +281,22 @@ fn run() -> Result<()> {
                 sim::simulate(&d, &c, &inputs, None, |_| {})?
             };
             let path = req(&m, "output")?;
-            s.write_csv(BufWriter::new(
+            let format = m.get("format").map(String::as_str).unwrap_or("csv");
+            if !matches!(format, "qcad" | "csv") {
+                return Err(format!("unknown output format {format}"));
+            }
+            let file = BufWriter::new(
                 fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
                     .open(path)
                     .map_err(|e| e.to_string())?,
-            ))?;
+            );
+            if let Some(original) = graph_design {
+                qcadesigner_rs::graph::Graph::from_simulation(&s, &original)?.write(file)?;
+            } else {
+                s.write_csv(file)?;
+            }
             if let Some(info) = &s.dynamics {
                 eprintln!(
                     "{} integration steps, {} samples, {} seconds per sample",

@@ -1,7 +1,8 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use qcadesigner_rs::{
+    coherence::{self, Dynamics},
     editor::{Editor, Grid, Identity, Tool},
-    legacy::{CellEdit, Design, Function, NewCell},
+    legacy::{CellEdit, Design, Function, NewCell, VectorTable},
     sim::{self, Config, Inputs, Simulation},
 };
 use std::{
@@ -12,6 +13,8 @@ use std::{
     },
     thread,
 };
+#[path = "gui/dynamics.rs"]
+mod dynamics;
 #[path = "gui/presentation.rs"]
 mod presentation;
 #[cfg(test)]
@@ -19,10 +22,14 @@ mod presentation;
 mod tests;
 #[path = "gui/viewport.rs"]
 mod viewport;
+#[path = "gui/workflows.rs"]
+mod workflows;
 use viewport::Camera;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct RunKey {
+    dynamic: Option<Dynamics>,
+    vector: Option<(String, usize)>,
     document: Identity,
     settings: Vec<u64>,
     engine: usize,
@@ -52,6 +59,17 @@ impl Action {
     }
 }
 struct App {
+    clip: Option<qcadesigner_rs::legacy::Clipboard>,
+    group_name: String,
+    graph: Option<qcadesigner_rs::graph::Graph>,
+    cursor: usize,
+    graph_zoom: usize,
+    dynamic: [Dynamics; 2],
+    use_vectors: bool,
+    vector_text: String,
+    vector_cycles: usize,
+    graph_sample: usize,
+    show_trace_charge: bool,
     editor: Editor,
     path: Option<PathBuf>,
     camera: Camera,
@@ -84,6 +102,17 @@ struct App {
 impl Default for App {
     fn default() -> Self {
         Self {
+            clip: None,
+            group_name: String::new(),
+            graph: None,
+            cursor: 0,
+            graph_zoom: 1,
+            dynamic: [Dynamics::new(false), Dynamics::new(true)],
+            use_vectors: false,
+            vector_text: String::new(),
+            vector_cycles: 1,
+            graph_sample: 0,
+            show_trace_charge: false,
             editor: Editor::new(Design::empty()),
             path: None,
             camera: Camera::default(),
@@ -132,6 +161,10 @@ impl App {
         let c = &self.config;
         RunKey {
             document: self.editor.identity(),
+            dynamic: self.engine.checked_sub(1).map(|i| self.dynamic[i]),
+            vector: self
+                .use_vectors
+                .then(|| (self.vector_text.clone(), self.vector_cycles)),
             engine: self.engine,
             generation: self.generation,
             settings: vec![
@@ -214,6 +247,12 @@ impl App {
         self.grids = grids;
         self.grid_index = 0;
         self.layer = design.cells.first().map_or(0, |c| c.layer);
+        self.vector_text = format!(
+            "%%VECTOR TABLE%%\n{}\n{}\n",
+            "1".repeat(design.io(Function::Input).len()),
+            "0".repeat(design.io(Function::Input).len())
+        );
+        self.use_vectors = false;
         self.editor = Editor::new(design);
         self.path = path;
         self.action = Action::Select;
@@ -351,19 +390,44 @@ impl App {
     }
     fn undo(&mut self) {
         self.editor.undo();
+        self.sync_layers();
         self.drag_origin = None;
         self.invalidate_stale();
     }
     fn redo(&mut self) {
         self.editor.redo();
+        self.sync_layers();
         self.drag_origin = None;
         self.invalidate_stale();
     }
     fn start(&mut self) {
-        if self.job.is_some() || self.engine != 0 || self.editor.is_dragging() {
+        if self.job.is_some() || self.editor.is_dragging() {
             return;
         }
-        let d = self.editor.design().clone();
+        let (d, inputs) = if self.use_vectors {
+            let design = self.editor.design();
+            match VectorTable::parse(&self.vector_text, design.io(Function::Input).len()).and_then(
+                |t| {
+                    t.prepare(
+                        design,
+                        if self.engine == 2 {
+                            1
+                        } else {
+                            self.vector_cycles
+                        },
+                    )
+                },
+            ) {
+                Ok(run) => run,
+                Err(e) => {
+                    self.status = e;
+                    return;
+                }
+            }
+        } else {
+            (self.editor.design().clone(), Inputs::Exhaustive)
+        };
+        let dynamic = self.engine.checked_sub(1).map(|i| self.dynamic[i]);
         let c = self.config.clone();
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -371,9 +435,11 @@ impl App {
         let ca = cancel.clone();
         let pr = progress.clone();
         thread::spawn(move || {
-            let r = sim::simulate(&d, &c, &Inputs::Exhaustive, Some(&ca), |p| {
-                pr.store(p.to_bits(), Ordering::Relaxed);
-            });
+            let report = |p: f32| pr.store(p.to_bits(), Ordering::Relaxed);
+            let r = match dynamic {
+                Some(opt) => coherence::simulate(&d, &c, &opt, &inputs, Some(&ca), report),
+                None => sim::simulate(&d, &c, &inputs, Some(&ca), report),
+            };
             let _ = tx.send(r);
         });
         self.job = Some(Job {
@@ -390,6 +456,7 @@ impl App {
         // egui 0.31.1 calls gui_zoom at end_pass; disable it before that hook.
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         self.poll(ctx);
+        self.graph_window(ctx);
         let busy = self.job.is_some();
         let menu = egui::TopBottomPanel::top("menu").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
@@ -414,6 +481,10 @@ impl App {
                     }
                 });
                 self.record("File", file.response.rect);
+                ui.menu_button("Edit", |ui| {
+                    ui.add_enabled_ui(!busy, |ui| self.edit_menu(ui))
+                });
+                ui.menu_button("Graph", |ui| self.graph_menu(ui));
                 let view = ui.menu_button("View", |ui| {
                     let zoom = ui.button("Zoom in");
                     self.record("Zoom in", zoom.rect);
@@ -614,12 +685,13 @@ impl App {
                     let heading = ui.heading("Simulation");
                     self.record("Simulation heading", heading.rect);
                     ui.add_enabled_ui(!busy, |ui| {
+                        let previous_engine = self.engine;
                         egui::ComboBox::from_label("Engine")
                             .selected_text(
                                 [
                                     "Bistable approximation",
-                                    "Coherence vector (not ported)",
-                                    "Energy dissipation (not ported)",
+                                    "Coherence vector",
+                                    "Energy dissipation",
                                 ][self.engine],
                             )
                             .show_ui(ui, |ui| {
@@ -631,10 +703,15 @@ impl App {
                                     "Coherence vector + energy",
                                 );
                             });
+                        if previous_engine != self.engine
+                            && (self.config.radius == 65. || self.config.radius == 80.)
+                        {
+                            self.config.radius = if self.engine == 0 { 65. } else { 80. };
+                        }
+                        ui.collapsing("Input vectors", |ui| self.vector_controls(ui));
                         if self.engine != 0 {
-                            ui.label("This engine is not implemented in the alpha.");
+                            self.dynamic_controls(ui);
                         } else {
-                            ui.label("Exhaustive input mode (vector mode via CLI)");
                             ui.horizontal(|ui| {
                                 ui.label("Samples");
                                 ui.add(
@@ -642,57 +719,55 @@ impl App {
                                         .range(4..=10_000_000),
                                 );
                             });
-                            ui.horizontal(|ui| {
-                                ui.label("Radius (nm)");
-                                ui.add(
-                                    egui::DragValue::new(&mut self.config.radius).speed(0.5_f32),
-                                );
-                            });
-                            ui.collapsing("Advanced parameters", |ui| {
-                                macro_rules! f {
-                                    ($label:expr,$field:ident,$speed:expr) => {
-                                        ui.horizontal(|ui| {
-                                            ui.label($label);
-                                            ui.add(
-                                                egui::DragValue::new(&mut self.config.$field)
-                                                    .speed($speed),
-                                            );
-                                        });
-                                    };
-                                }
-                                f!("Tolerance", tolerance, 0.0001_f32);
-                                f!("Relative permittivity", epsilon_r, 0.1_f32);
-                                f!("Clock high (J)", clock_high, 1e-23);
-                                f!("Clock low (J)", clock_low, 1e-24);
-                                f!("Clock shift (J)", clock_shift, 1e-24);
-                                f!("Amplitude factor", amplitude, 0.1_f32);
-                                f!("Layer separation (nm)", layer_separation, 0.1_f32);
-                                ui.horizontal(|ui| {
-                                    ui.label("Max iterations");
-                                    ui.add(egui::DragValue::new(&mut self.config.max_iterations));
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.label("Seed");
-                                    ui.add(egui::DragValue::new(&mut self.config.seed));
-                                });
-                                ui.checkbox(&mut self.config.randomize, "Randomize order");
-                                ui.checkbox(
-                                    &mut self.config.legacy_convergence,
-                                    "Legacy convergence behavior",
-                                );
-                                if ui.button("Reset defaults").clicked() {
-                                    self.config = Config::default();
-                                }
-                            });
-                            if ui
-                                .add_enabled(
-                                    !self.editor.design().cells.is_empty(),
-                                    egui::Button::new("Run simulation"),
-                                )
-                                .clicked()
-                            {
-                                self.start();
+                        }
+                        ui.horizontal(|ui| {
+                            ui.label("Radius (nm)");
+                            ui.add(egui::DragValue::new(&mut self.config.radius).speed(0.5_f32));
+                        });
+                        ui.collapsing("Advanced parameters", |ui| {
+                            macro_rules! f {
+                                ($label:expr,$field:ident,$speed:expr) => {
+                                    ui.horizontal(|ui| {
+                                        ui.label($label);
+                                        ui.add(
+                                            egui::DragValue::new(&mut self.config.$field)
+                                                .speed($speed),
+                                        );
+                                    });
+                                };
                             }
+                            f!("Tolerance", tolerance, 0.0001_f32);
+                            f!("Relative permittivity", epsilon_r, 0.1_f32);
+                            f!("Clock high (J)", clock_high, 1e-23);
+                            f!("Clock low (J)", clock_low, 1e-24);
+                            f!("Clock shift (J)", clock_shift, 1e-24);
+                            f!("Amplitude factor", amplitude, 0.1_f32);
+                            f!("Layer separation (nm)", layer_separation, 0.1_f32);
+                            ui.horizontal(|ui| {
+                                ui.label("Max iterations");
+                                ui.add(egui::DragValue::new(&mut self.config.max_iterations));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Seed");
+                                ui.add(egui::DragValue::new(&mut self.config.seed));
+                            });
+                            ui.checkbox(&mut self.config.randomize, "Randomize order");
+                            ui.checkbox(
+                                &mut self.config.legacy_convergence,
+                                "Legacy convergence behavior",
+                            );
+                            if ui.button("Reset defaults").clicked() {
+                                self.config = Config::default();
+                            }
+                        });
+                        if ui
+                            .add_enabled(
+                                !self.editor.design().cells.is_empty(),
+                                egui::Button::new("Run simulation"),
+                            )
+                            .clicked()
+                        {
+                            self.start();
                         }
                     });
                     if let Some(s) = &self.result {
@@ -716,8 +791,54 @@ impl App {
                                 }
                             }
                         }
+                        if let Some(info) = &s.dynamics {
+                            ui.label(format!(
+                                "{} integration steps · {:.5} fs per recorded sample",
+                                info.steps,
+                                info.dt * info.stride as f64 * 1e15
+                            ));
+                            if let Some(cycles) = &info.cycles {
+                                ui.label(format!(
+                                    "{} complete cycles · bath {:.6e} eV",
+                                    cycles.len(),
+                                    cycles.iter().map(|e| e.bath).sum::<f64>() / 1.602176462e-19
+                                ));
+                                if ui.button("Export energy…").clicked() {
+                                    if let Some(p) = rfd::FileDialog::new()
+                                        .set_file_name("energy.csv")
+                                        .save_file()
+                                    {
+                                        if let Err(e) = std::fs::File::create(p)
+                                            .map_err(|e| e.to_string())
+                                            .and_then(|f| {
+                                                info.write_energy(std::io::BufWriter::new(f))
+                                            })
+                                        {
+                                            self.status = e;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        self.graph_sample = self.graph_sample.min(s.samples - 1);
+                        ui.add(
+                            egui::Slider::new(&mut self.graph_sample, 0..=s.samples - 1)
+                                .text("Sample"),
+                        );
+                        ui.collapsing("Clocks (J)", |ui| {
+                            for (k, clock) in s.clocks.iter().enumerate() {
+                                ui.label(format!("Clock {k}: {:.6e} J", clock[self.graph_sample]));
+                            }
+                        });
+                        ui.checkbox(
+                            &mut self.show_trace_charge,
+                            "Show I/O charge at selected sample",
+                        );
                         for t in &s.traces {
-                            ui.label(format!("c{:04} {}", t.id, t.label));
+                            ui.label(format!(
+                                "c{:04} {}  {:.4}",
+                                t.id, t.label, t.values[self.graph_sample]
+                            ));
                             let (rect, _) = ui.allocate_exact_size(
                                 Vec2::new(ui.available_width(), 70.),
                                 egui::Sense::hover(),
@@ -766,8 +887,17 @@ impl eframe::App for App {
 }
 fn main() -> eframe::Result<()> {
     let mut app = App::default();
-    if let Some(path) = std::env::args_os().nth(1) {
-        app.load(PathBuf::from(path));
+    let mut args = std::env::args_os().skip(1);
+    if let Some(path) = args.next() {
+        if path == "--graph" {
+            if let Some(path) = args.next() {
+                app.open_graph(PathBuf::from(path));
+            } else {
+                app.status = "Missing --graph path".into();
+            }
+        } else {
+            app.load(PathBuf::from(path));
+        }
     }
     eframe::run_native(
         "QCADesigner-RS (alpha)",

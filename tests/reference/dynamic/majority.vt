@@ -1,0 +1,12 @@
+%%VECTOR TABLE%%
+# Active inputs A, B, C in serialized order
+111
+# Independent A, B, C settings
+000
+001
+010
+011
+100
+101
+110
+111

@@ -197,6 +197,36 @@ impl Editor {
         let ids: Vec<_> = self.selection().iter().copied().collect();
         self.transaction(|d| d.translate_cells(&ids, dx, dy))
     }
+    pub fn copy(&self) -> Result<crate::legacy::Clipboard> {
+        self.design()
+            .copy_cells(&self.selection().iter().copied().collect::<Vec<_>>())
+    }
+    pub fn paste(
+        &mut self,
+        clip: &crate::legacy::Clipboard,
+        layer: usize,
+        dx: f64,
+        dy: f64,
+    ) -> Result<()> {
+        let ids = self.transaction(|d| d.paste(clip, layer, dx, dy))?;
+        self.select(ids)
+    }
+    pub fn rotate_dots(&mut self, degrees: f64) -> Result<()> {
+        let ids: Vec<_> = self.selection().iter().copied().collect();
+        self.transaction(|d| d.rotate_dots(&ids, degrees))
+    }
+    pub fn add_layer(&mut self, name: &str) -> Result<usize> {
+        self.transaction(|d| d.add_layer(name))
+    }
+    pub fn move_layer(&mut self, from: usize, to: usize) -> Result<()> {
+        self.transaction(|d| d.move_layer(from, to))
+    }
+    pub fn define_bus(&mut self, name: &str, ids: &[usize]) -> Result<()> {
+        self.transaction(|d| d.define_bus(name, ids))
+    }
+    pub fn remove_bus(&mut self, name: &str) -> Result<()> {
+        self.transaction(|d| d.remove_bus(name))
+    }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

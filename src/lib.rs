@@ -3,6 +3,7 @@
 pub mod coherence;
 pub mod editor;
 pub mod experiment;
+pub mod graph;
 pub mod legacy;
 pub mod regression;
 pub mod sim;

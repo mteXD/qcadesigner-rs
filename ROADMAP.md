@@ -172,3 +172,7 @@ no coherence or energy engine was started.
 - Regression tests were added before implementation (empty double-click failed against the original behavior). Adapted drag/cancellation tests to Select and added click-only, all-mode double-click/default/undo, existing-cell, busy/outside and hidden/snapped-overlap coverage.
 - Verified: `cargo fmt`; `cargo test --features gui` (44 passed: 17 GUI + 27 core/CLI/numerical); `cargo test` (27 passed); `cargo clippy --all-targets --features gui -- -D warnings`; `cargo clippy --all-targets -- -D warnings`. Numerical suite and scientific implementation unchanged.
 - Limitations: synthetic headless events only; physical mouse double-click timing, GPU rendering and window-system behavior still require manual desktop acceptance. Ordinary first-click tool semantics remain intentional, so Delete removes an occupied cell on the first click rather than delaying it to distinguish a later double-click.
+
+## Review branch port
+
+See [current parity, provenance, and remaining work](PORTING.md#current-parity). This supersedes the historical feature inventory and scope in the prior validation entries.
