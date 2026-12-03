@@ -12,7 +12,7 @@ pub struct Bounds {
     pub height: f64,
 }
 impl Bounds {
-    fn validate(self) -> Result<()> {
+    pub(super) fn validate(self) -> Result<()> {
         if ![
             self.x,
             self.y,
@@ -41,6 +41,7 @@ impl Bounds {
 pub enum AnnotationKind {
     Label { text: String, rgb: [u16; 3] },
     ClockRegion { phase: usize },
+    Substrate { spacing: f64 },
 }
 
 #[derive(Debug, Clone)]
@@ -49,6 +50,7 @@ pub struct Annotation {
     pub kind: AnnotationKind,
     pub visible: bool,
     range: std::ops::Range<usize>,
+    layer_start: usize,
 }
 
 pub(super) fn parse_layer(
@@ -60,7 +62,7 @@ pub(super) fn parse_layer(
     let layer = &lines[range.start + 1..stop];
     let visible = field(layer, "status") != Some("2");
     let layer_type = field(layer, "type");
-    if !matches!(layer_type, Some("2" | "3")) {
+    if !matches!(layer_type, Some("0" | "2" | "3")) {
         return;
     }
     let mut i = range.start + 1;
@@ -92,6 +94,22 @@ pub(super) fn parse_layer(
                         },
                         visible,
                         range: i..last + 1,
+                        layer_start: range.start,
+                    });
+                }
+            }
+            if layer_type == Some("0") && tag == "QCADSubstrate" {
+                let record = &lines[i..=last];
+                if let (Some(bounds), Some(spacing)) = (
+                    substrate::parse_geometry(record),
+                    substrate::grid_spacing(record),
+                ) {
+                    output.push(Annotation {
+                        bounds,
+                        kind: AnnotationKind::Substrate { spacing },
+                        visible,
+                        range: i..last + 1,
+                        layer_start: range.start,
                     });
                 }
             }
@@ -119,6 +137,7 @@ pub(super) fn parse_layer(
                         kind: AnnotationKind::ClockRegion { phase },
                         visible,
                         range: i..i + 1,
+                        layer_start: range.start,
                     });
                 }
             }
@@ -163,9 +182,34 @@ impl Design {
     pub fn annotations(&self) -> &[Annotation] {
         &self.annotations
     }
+    fn check_substrate_overlap(
+        &self,
+        bounds: Bounds,
+        layer_start: usize,
+        editing: Option<usize>,
+    ) -> Result<()> {
+        for (i, other) in self.annotations.iter().enumerate() {
+            let a = other.bounds;
+            if editing != Some(i + 1)
+                && other.layer_start == layer_start
+                && matches!(other.kind, AnnotationKind::Substrate { .. })
+                && bounds.x < a.x + a.width
+                && a.x < bounds.x + bounds.width
+                && bounds.y < a.y + a.height
+                && a.y < bounds.y + bounds.height
+            {
+                return Err(format!(
+                    "substrate overlaps object {} on the same layer",
+                    i + 1
+                ));
+            }
+        }
+        Ok(())
+    }
     pub fn add_annotation(&mut self, bounds: Bounds, kind: AnnotationKind) -> Result<usize> {
         bounds.validate()?;
         validate_kind(&kind)?;
+        let is_substrate = matches!(kind, AnnotationKind::Substrate { .. });
         let Bounds {
             x,
             y,
@@ -174,6 +218,10 @@ impl Design {
         } = bounds;
         let (layer_type,name,object)=match kind{
             AnnotationKind::ClockRegion{phase}=>("2","Clocking",region_line(bounds,phase)),
+            AnnotationKind::Substrate{spacing}=>{
+                substrate::validate_spacing(spacing)?;
+                ("0","Substrate",substrate::serialize(bounds,spacing))
+            },
             AnnotationKind::Label{text,rgb:[r,g,b]}=>("3","Drawing",format!(
                 "[TYPE:QCADLabel]\n[TYPE:QCADDesignObject]\nx={x}\ny={y}\nbSelected=FALSE\nclr.red={r}\nclr.green={g}\nclr.blue={b}\nbounding_box.xWorld={x}\nbounding_box.yWorld={y}\nbounding_box.cxWorld={width}\nbounding_box.cyWorld={height}\n[#TYPE:QCADDesignObject]\npsz={text}\n[#TYPE:QCADLabel]")),
         };
@@ -182,7 +230,10 @@ impl Design {
                 .is_ok_and(|stop|field(&self.lines[i+1..stop],"type")==Some(layer_type)
                     && field(&self.lines[i+1..stop],"status")!=Some("2"))
         }) {
-            Some((start,_))=>(end(&self.lines,start,"QCADLayer")?,object),
+            Some((start,_))=>{
+                if is_substrate {self.check_substrate_overlap(bounds,start,None)?;}
+                (end(&self.lines,start,"QCADLayer")?,object)
+            },
             None=>(self.lines.iter().position(|l|l.trim()=="[#TYPE:DESIGN]").ok_or("missing design end")?,
                 format!("[TYPE:QCADLayer]\ntype={layer_type}\nstatus=0\npszDescription={name}\n{object}\n[#TYPE:QCADLayer]")),
         };
@@ -218,6 +269,24 @@ impl Design {
             height,
         } = bounds;
         match (&old.kind, kind) {
+            (
+                AnnotationKind::Substrate { spacing: previous },
+                AnnotationKind::Substrate { spacing },
+            ) => {
+                if spacing != *previous {
+                    substrate::validate_spacing(spacing)?;
+                }
+                if bounds != old.bounds {
+                    self.check_substrate_overlap(bounds, old.layer_start, Some(id))?;
+                }
+                substrate::update(
+                    &mut candidate.lines[old.range.clone()],
+                    old.bounds,
+                    bounds,
+                    spacing,
+                )?;
+            }
+
             (AnnotationKind::ClockRegion { .. }, AnnotationKind::ClockRegion { phase }) => {
                 candidate.lines[old.range.start] = region_line(bounds, phase)
             }
@@ -284,7 +353,7 @@ impl Design {
     pub fn apply_clock_region(&mut self, id: usize, layer: Option<usize>) -> Result<usize> {
         let annotation = self.annotation(id)?;
         let AnnotationKind::ClockRegion { phase } = annotation.kind else {
-            return Err("annotation is a drawing label".into());
+            return Err("selected object is not a clock region".into());
         };
         if layer.is_some_and(|i| i >= self.layers.len()) {
             return Err("unknown cell layer".into());

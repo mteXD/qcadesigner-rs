@@ -178,3 +178,5 @@ no coherence or energy engine was started.
 See [current parity, provenance, and remaining work](PORTING.md#current-parity). This supersedes the historical feature inventory and scope in the prior validation entries.
 
 The follow-up adds native drawing labels, editable clock regions with explicit phase application, a print-ready page, selected-cell energy trace comparison, bus lanes, and path dialogs. See [compatibility and acceptance notes](PORTING.md#drawing-clock-regions-print-and-diagnostics).
+
+Native substrate bounds and snap-grid editing have a verified lossless checkpoint. See [substrate compatibility and checks](PORTING.md#native-substrate-checkpoint). The ruler and multi-page compositor remain open.

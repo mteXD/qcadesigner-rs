@@ -37,6 +37,8 @@ impl App {
             return;
         }
         let mut open = true;
+        let mut refresh_grids = false;
+        let mut update_rect = None;
         egui::Window::new("Drawing and clock regions")
             .open(&mut open)
             .show(ctx, |ui| {
@@ -51,6 +53,9 @@ impl App {
                         for (i, a) in entries.iter().enumerate() {
                             let title = match &a.kind {
                                 AnnotationKind::Label { text, .. } => text.clone(),
+                                AnnotationKind::Substrate { spacing } => {
+                                    format!("Substrate · {spacing} nm grid")
+                                }
                                 AnnotationKind::ClockRegion { phase } => {
                                     format!("Clock region · phase {phase}")
                                 }
@@ -94,9 +99,25 @@ impl App {
                             {
                                 draft.kind = AnnotationKind::ClockRegion { phase: 0 };
                             }
+                            if ui
+                                .selectable_label(
+                                    matches!(draft.kind, AnnotationKind::Substrate { .. }),
+                                    "Substrate",
+                                )
+                                .clicked()
+                            {
+                                draft.kind = AnnotationKind::Substrate { spacing: 20. };
+                            }
                         });
                     }
                     match &mut draft.kind {
+                        AnnotationKind::Substrate { spacing } => {
+                            ui.horizontal(|ui| {
+                                ui.label("Grid spacing (nm)");
+                                ui.add(egui::DragValue::new(spacing).speed(0.5));
+                            });
+                        }
+
                         AnnotationKind::Label { text, rgb } => {
                             ui.text_edit_singleline(text);
                             let mut col = rgb.map(|v| (v >> 8) as u8);
@@ -130,14 +151,13 @@ impl App {
                         draft.bounds.x = self.camera.center.x as f64 - draft.bounds.width / 2.;
                         draft.bounds.y = self.camera.center.y as f64 - draft.bounds.height / 2.;
                     }
-                    if ui
-                        .button(if selected.is_some() {
-                            "Update object"
-                        } else {
-                            "Add object"
-                        })
-                        .clicked()
-                    {
+                    let update = ui.button(if selected.is_some() {
+                        "Update object"
+                    } else {
+                        "Add object"
+                    });
+                    update_rect = Some(update.rect);
+                    if update.clicked() {
                         let result = match selected {
                             Some(id) => self
                                 .editor
@@ -148,6 +168,8 @@ impl App {
                         match result {
                             Ok(id) => {
                                 draft.selected = Some(id);
+                                refresh_grids =
+                                    matches!(draft.kind, AnnotationKind::Substrate { .. });
                                 self.status = format!("Saved drawing object {id}");
                             }
                             Err(e) => self.status = e,
@@ -156,7 +178,11 @@ impl App {
                     if let Some(id) = selected {
                         if ui.button("Delete object").clicked() {
                             match self.editor.remove_annotation(id) {
-                                Ok(()) => draft.selected = None,
+                                Ok(()) => {
+                                    draft.selected = None;
+                                    refresh_grids =
+                                        matches!(draft.kind, AnnotationKind::Substrate { .. });
+                                }
                                 Err(e) => self.status = e,
                             }
                         } else if matches!(draft.kind, AnnotationKind::ClockRegion { .. }) {
@@ -174,6 +200,12 @@ impl App {
                     }
                 });
             });
+        if let Some(rect) = update_rect {
+            self.record("update drawing object", rect);
+        }
+        if refresh_grids {
+            self.refresh_grids();
+        }
         self.drawing.open = open;
         if !open {
             self.drawing.picking = false;
@@ -224,6 +256,15 @@ impl App {
             }
             let selected = self.drawing.open && self.drawing.selected == Some(i + 1);
             match &a.kind {
+                AnnotationKind::Substrate { .. } if regions => {
+                    let stroke = if selected {
+                        Stroke::new(2.0_f32, Color32::YELLOW)
+                    } else {
+                        Stroke::new(1.0_f32, Color32::GRAY)
+                    };
+                    painter.rect_stroke(rect, 0., stroke, egui::StrokeKind::Inside);
+                }
+
                 AnnotationKind::ClockRegion { phase } if regions => {
                     let color = presentation::PHASE_COLORS[*phase];
                     painter.rect_filled(rect, 0., color.gamma_multiply(0.13));

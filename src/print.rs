@@ -32,7 +32,11 @@ pub fn write_html(
         .iter()
         .filter(|c| design.layers[c.layer].status != 2)
         .collect();
-    let annotations: Vec<_> = design.annotations().iter().filter(|a| a.visible).collect();
+    let annotations: Vec<_> = design
+        .annotations()
+        .iter()
+        .filter(|a| a.visible && !matches!(a.kind, AnnotationKind::Substrate { .. }))
+        .collect();
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
     let mut include = |bounds: Bounds| {

@@ -366,3 +366,42 @@ fn region_edits_are_undoable_and_only_apply_on_command() {
     editor.remove_annotation(id).unwrap();
     assert_eq!(editor.design().cells[1].clock, 3);
 }
+
+#[test]
+fn legacy_substrate_edit_preserves_opaque_bytes_and_invalid_overlap_is_atomic() {
+    use qcadesigner_rs::legacy::{AnnotationKind, Bounds};
+    let content = include_str!("reference/demux.qca")
+        .replace("grid_spacing=20.000000", "grid_spacing=20.000000\n[TYPE:FutureSubstrate]\nx=999\ngrid_spacing=9\n[#TYPE:FutureSubstrate]")
+        .replace('\n', "\r\n");
+    let mut design = Design::parse(&content).unwrap();
+    assert_eq!(design.text(), content);
+    let bounds = Bounds {
+        x: 10.,
+        y: -5.,
+        width: 5800.,
+        height: 3000.,
+    };
+    design
+        .edit_annotation(1, bounds, AnnotationKind::Substrate { spacing: 12.5 })
+        .unwrap();
+    let expected=content.replace("x=3000.000000\r\ny=1500.000000","x=2910\r\ny=1495")
+        .replacen("bounding_box.xWorld=0.000000\r\nbounding_box.yWorld=0.000000\r\nbounding_box.cxWorld=6000.000000","bounding_box.xWorld=10\r\nbounding_box.yWorld=-5\r\nbounding_box.cxWorld=5800",1)
+        .replace("grid_spacing=20.000000","grid_spacing=12.5");
+    assert_eq!(design.text(), expected);
+    assert_eq!(design.substrate_grids().unwrap(), [(10., -5., 12.5)]);
+    assert_eq!(
+        Design::parse(&design.text())
+            .unwrap()
+            .annotation(1)
+            .unwrap()
+            .bounds,
+        bounds
+    );
+    assert!(design
+        .add_annotation(bounds, AnnotationKind::Substrate { spacing: 20. })
+        .is_err());
+    assert!(design
+        .edit_annotation(1, bounds, AnnotationKind::Substrate { spacing: 0.5 })
+        .is_err());
+    assert_eq!(design.text(), expected);
+}

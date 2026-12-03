@@ -41,26 +41,51 @@ fn bounds(m: &Options) -> Result<Bounds> {
     })
 }
 fn annotation(m: &Options, existing: Option<&AnnotationKind>) -> Result<AnnotationKind> {
-    match (m.get("label"), m.get("phase"), existing) {
-        (Some(text), None, _) => Ok(AnnotationKind::Label {
+    match (
+        m.get("label"),
+        m.get("phase"),
+        m.get("grid-spacing"),
+        existing,
+    ) {
+        (Some(text), None, None, _) => Ok(AnnotationKind::Label {
             text: text.clone(),
             rgb: match existing {
                 Some(AnnotationKind::Label { rgb, .. }) => *rgb,
                 _ => [65535; 3],
             },
         }),
-        (None, Some(_), _) => Ok(AnnotationKind::ClockRegion {
+        (None, Some(_), None, _) => Ok(AnnotationKind::ClockRegion {
             phase: required(m, "phase")?,
         }),
-        (None, None, Some(kind)) => Ok(kind.clone()),
-        _ => Err("provide --label for a drawing label or --phase for a clock region".into()),
+        (None, None, Some(_), _) => Ok(AnnotationKind::Substrate {
+            spacing: required(m, "grid-spacing")?,
+        }),
+        (None, None, None, Some(kind)) => Ok(kind.clone()),
+        _ => Err("provide one of --label, --phase or --grid-spacing".into()),
     }
 }
 pub(super) fn run(d: &mut Design, m: &Options) -> Result<()> {
     let op = req(m, "op")?;
     let allowed: &[&str] = match op.as_str() {
-        "add-annotation" => &["x", "y", "width", "height", "label", "phase"],
-        "set-annotation" => &["annotation", "x", "y", "width", "height", "label", "phase"],
+        "add-annotation" => &[
+            "x",
+            "y",
+            "width",
+            "height",
+            "label",
+            "phase",
+            "grid-spacing",
+        ],
+        "set-annotation" => &[
+            "annotation",
+            "x",
+            "y",
+            "width",
+            "height",
+            "label",
+            "phase",
+            "grid-spacing",
+        ],
         "remove-annotation" => &["annotation"],
         "apply-region" => &["annotation", "layer"],
         "add" => &["x", "y", "layer", "role", "clock", "label", "polarization"],

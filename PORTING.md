@@ -59,3 +59,13 @@ A scripted coherence run with majority inputs grouped in order c0003, c0001, the
 Native X11 checks covered opening a circuit by path, confirming that an unsaved-change prompt blocks replacement, cancelling it, saving as a new path, modifying a drawing label, rendering a graph with a bus lane, and selecting c0002 for an energy run and exporting 5,000 diagnostic rows. The headless C parser accepted a GUI-saved drawing and retained the label and applied phases when resaving. WeasyPrint converted an actual exported page to a one-page A4 landscape PDF with the expected label, cell roles and clock-region caption.
 
 **External verification still open.** Wayland, host toolkit Browse integration, browser-specific print behavior and physical printer output need checks on a configured desktop. Published device-energy validation remains separate from the numerical parity suite.
+
+## Native substrate checkpoint
+
+`QCADSubstrate.c`, `QCADStretchyObject.c` and `QCADDesignObject.c` define the type-0 substrate layer records at authoritative commit `3bc90302bddacebfff838c74fb91cc56500387ea`. The substrate implementation matches the pinned C build fork. Its serializer writes a nested geometry parent and a separate `grid_spacing` field. C limits that spacing to 1–100 nm on load, snaps relative to the bounding-box origin, and rejects overlapping substrates on the same layer.
+
+Rust now edits these native records in place. The GUI Drawing panel supports placement, resizing, spacing, deletion, undo and redo. Its existing snap-grid selector updates after substrate edits. CLI annotation operations accept `--grid-spacing NM`. Existing numeric formatting, line endings, opaque fields and nested records survive unrelated edits. Original margins and substrate-print behavior are outside this checkpoint.
+
+The editor regression uses the checked-in legacy demux fixture with CRLF and an opaque nested record and asserts all expected bytes. The CLI regression covers creation, editing and deletion. The GUI regression exercises the update control and observes grid changes through undo and redo. A headless `open_project_file` / `create_file` round-trip using the pinned C fork preserved the edited substrate and all inspected cells in upstream `USE_charac_wire.qca`. The full GUI-feature suite and warning-denied Clippy passed.
+
+Remaining drawing-object work includes the persistent Distance tool's `QCADRuler` record. Multi-page printing remains separate.

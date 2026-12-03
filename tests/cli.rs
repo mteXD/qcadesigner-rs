@@ -443,3 +443,74 @@ fn diagnostic_destination_conflict_leaves_no_waveform_file() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("multiple outputs target"));
     assert!(!output.exists());
 }
+
+#[test]
+fn cli_substrate_add_edit_delete_preserves_cells() {
+    let scratch = Scratch::new();
+    let path = |name| scratch.0.join(name).to_str().unwrap().to_owned();
+    let created = path("created.qca");
+    let edited = path("edited.qca");
+    let removed = path("removed.qca");
+    for args in [
+        vec![
+            "edit",
+            "tests/reference/wire.qca",
+            "--op",
+            "add-annotation",
+            "--x",
+            "-20",
+            "--y",
+            "-15",
+            "--width",
+            "100",
+            "--height",
+            "30",
+            "--grid-spacing",
+            "15",
+            "--output",
+            &created,
+        ],
+        vec![
+            "edit",
+            &created,
+            "--op",
+            "set-annotation",
+            "--annotation",
+            "1",
+            "--x",
+            "-10",
+            "--y",
+            "-15",
+            "--width",
+            "120",
+            "--height",
+            "30",
+            "--grid-spacing",
+            "25",
+            "--output",
+            &edited,
+        ],
+        vec![
+            "edit",
+            &edited,
+            "--op",
+            "remove-annotation",
+            "--annotation",
+            "1",
+            "--output",
+            &removed,
+        ],
+    ] {
+        let result = cli(&args);
+        assert!(
+            result.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    let design = qcadesigner_rs::legacy::Design::load(&edited).unwrap();
+    assert_eq!(design.substrate_grids().unwrap(), [(-10., -15., 25.)]);
+    let removed = qcadesigner_rs::legacy::Design::load(&removed).unwrap();
+    assert!(removed.substrate_grids().unwrap().is_empty());
+    assert_eq!(removed.cells.len(), 4);
+}

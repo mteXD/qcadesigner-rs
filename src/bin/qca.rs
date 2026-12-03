@@ -24,7 +24,7 @@ qca graph-csv GRAPH --output traces.csv
 qca inspect CIRCUIT.qca [--annotations true]
 qca print CIRCUIT.qca --output PAGE.html [--landscape true --monochrome true --letter true]
 qca edit CIRCUIT --op add-annotation|set-annotation|remove-annotation|apply-region --output NEW.qca
-  Add/set: --x NM --y NM --width NM --height NM, plus --label TEXT or --phase 0..3.
+  Add/set: --x NM --y NM --width NM --height NM, plus --label TEXT, --phase 0..3, or --grid-spacing NM.
   Set/remove/apply: --annotation N. Apply supports optional --layer N.
 qca move CIRCUIT.qca --cell c0001 --dx 2.5 --dy -1 --output modified.qca
 qca simulate CIRCUIT.qca --output traces.csv [--samples 12800] [--truth-table truth.csv --cycles 4]

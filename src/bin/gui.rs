@@ -385,15 +385,31 @@ impl App {
         let r = self.editor.delete_selection();
         self.command_result(r);
     }
+    fn refresh_grids(&mut self) {
+        match Grid::from_design(self.editor.design()) {
+            Ok(mut grids) => {
+                if grids.is_empty() {
+                    grids.push(Grid::new(0., 0., 20.).expect("valid fallback grid"));
+                }
+                self.grid_index = self.grid_index.min(grids.len() - 1);
+                self.grids = grids;
+            }
+            Err(e) => self.status = format!("Invalid substrate grid: {e}"),
+        }
+    }
     fn undo(&mut self) {
         self.editor.undo();
         self.sync_layers();
+        self.refresh_grids();
+        self.drawing.selected = None;
         self.drag_origin = None;
         self.invalidate_stale();
     }
     fn redo(&mut self) {
         self.editor.redo();
         self.sync_layers();
+        self.refresh_grids();
+        self.drawing.selected = None;
         self.drag_origin = None;
         self.invalidate_stale();
     }

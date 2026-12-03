@@ -743,3 +743,26 @@ fn modal_new_requires_discard_and_cancel_preserves_edits() {
     assert!(app.editor.design().cells.is_empty());
     assert!(!app.editor.is_dirty());
 }
+
+#[test]
+fn substrate_edit_updates_snap_grid_through_undo_and_redo() {
+    use qcadesigner_rs::legacy::AnnotationKind;
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    let design = Design::parse(include_str!("../../../tests/reference/demux.qca")).unwrap();
+    app.replace_document(design, None);
+    app.drawing.open = true;
+    app.drawing.selected = Some(1);
+    app.drawing.bounds = app.editor.design().annotation(1).unwrap().bounds;
+    app.drawing.bounds.x = -5.;
+    app.drawing.kind = AnnotationKind::Substrate { spacing: 10. };
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let update = app.layout["update drawing object"].center();
+    click(&mut app, &ctx, update);
+    assert_eq!((app.grid().origin_x, app.grid().spacing), (-5., 10.));
+    app.undo();
+    assert_eq!((app.grid().origin_x, app.grid().spacing), (0., 20.));
+    app.redo();
+    assert_eq!((app.grid().origin_x, app.grid().spacing), (-5., 10.));
+}

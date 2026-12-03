@@ -140,3 +140,5 @@ Open **Drawing** to add or edit a standalone label or clock rectangle. Enter wor
 In the energy engine, select a normal or output cell in the canvas, choose **Trace cNNNN**, and run. Export the diagnostic CSV from Results. The CLI equivalents are `qca print CIRCUIT.qca --output PAGE.html`, `qca edit --op add-annotation` and `--op apply-region`, and `qca simulate --engine energy --trace-cell c0002 --diagnostic-output CELL.csv --output WAVE.csv`. Add `--diagnostic-stride N` to record every Nth step. The full command syntax is in `qca --help`.
 
 Design, graph, and vector-table dialogs accept paths directly and also offer Browse where a host picker is available. These dialogs ask before replacing a file. Document replacement and window close ask before discarding unsaved circuit changes.
+
+The Drawing panel also edits native substrate bounds and snap spacing. To add a substrate from the CLI, use `qca edit DESIGN.qca --op add-annotation --x 0 --y 0 --width 220 --height 80 --grid-spacing 20 --output WITH-GRID.qca`. Use `inspect --annotations true` to find an existing substrate's ID before updating it with `set-annotation`.

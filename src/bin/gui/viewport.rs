@@ -47,13 +47,15 @@ impl App {
             ));
         }
         if !selected_only {
-            for a in self
-                .editor
-                .design()
-                .annotations()
-                .iter()
-                .filter(|a| a.visible)
-            {
+            let fit_substrates = self.editor.design().cells.is_empty();
+            for a in self.editor.design().annotations().iter().filter(|a| {
+                a.visible
+                    && (fit_substrates
+                        || !matches!(
+                            a.kind,
+                            qcadesigner_rs::legacy::AnnotationKind::Substrate { .. }
+                        ))
+            }) {
                 bounds = bounds.union(Rect::from_min_size(
                     Pos2::new(a.bounds.x as f32, a.bounds.y as f32),
                     Vec2::new(a.bounds.width as f32, a.bounds.height as f32),

@@ -1,6 +1,7 @@
 //! QCADesigner 2.x text format. Original lines are retained, including unknown objects.
 use crate::Result;
 mod annotations;
+mod substrate;
 pub use annotations::{Annotation, AnnotationKind, Bounds};
 use std::{fs, path::Path};
 
@@ -696,6 +697,14 @@ impl Design {
         for (i, line) in self.lines.iter().enumerate() {
             if line.trim() == "[TYPE:QCADSubstrate]" {
                 let e = end(&self.lines, i, "QCADSubstrate")?;
+                let record = &self.lines[i..=e];
+                if let (Some(bounds), Some(spacing)) = (
+                    substrate::parse_geometry(record),
+                    substrate::grid_spacing(record),
+                ) {
+                    grids.push((bounds.x, bounds.y, spacing));
+                    continue;
+                }
                 let body = &self.lines[i + 1..e];
                 grids.push((
                     number(body, "bounding_box.xWorld")?,
