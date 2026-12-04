@@ -189,4 +189,6 @@ Fixed-scale page counts and clipping are verified through the GUI, CLI, and PDF 
 
 The [custom margin checkpoint](PORTING.md#custom-print-margins) adds per-edge millimeter settings and verifies their effect on pagination.
 
-The [print layer checkpoint](PORTING.md#print-layer-selection) adds explicit layer selection and verifies its effect on content and page bounds. Substrate and ruler print rendering remain open.
+The [print layer checkpoint](PORTING.md#print-layer-selection) adds explicit layer selection and verifies its effect on content and page bounds.
+
+The [native print outlines checkpoint](PORTING.md#native-print-outlines) adds substrate and ruler outlines, including their contribution to the selected layers' page bounds.

@@ -14,6 +14,7 @@ The Rust baseline is mteXD/qcadesigner-rs master at `9c738029b9cba82fb3b93f2b01e
 | GUI | Rust egui implementation | Drawing, placement, selection, editing, bistable worker and graph |
 | Coherence, energy | coherence_vector.c/.h, coherence_vector_energy.c/.h | Missing at baseline |
 | Legacy vectors/buses | vector_table.c, design.c | ID-based explicit CSV at baseline. No native vector-table or exhaustive bus support |
+| print.rs | print.c, print_properties_dialog.c, objects/QCADPrintDialog.c, objects/QCADSubstrate.c, objects/QCADRuler.c | Print-ready HTML added on the review branch |
 
 Independent truth checks are necessary even for exact C agreement. The checked-in historical demux rejects row D=1, S=0 at the documented hold phase. Keep the failing functional case and the passing waveform regression separately.
 
@@ -78,13 +79,13 @@ Rust creates rulers on Drawing layers and edits recognized top-level rulers in t
 
 `tests/reference/ruler-c.qca` was emitted by the pinned C `open_project_file` and `create_file` functions after loading a Rust-created horizontal ruler on the wire fixture. A second C round-trip preserved the vertical ruler edited by the Rust CLI and all inspected cells. The editor regression checks exact no-op bytes and scoped geometry edits with CRLF and opaque children. The GUI-feature suite covers an aligned canvas pick and the add/update controls through undo and redo. The C check covered file interoperability. The original GTK ruler display after reopen was not exercised.
 
-Ruler output remains open in the print exporter. The substrate checkpoint has its own regression and remains in place.
+See [native print outlines](#native-print-outlines) for the ruler's print representation.
 
 ## Tiled print checkpoint
 
 The pinned `print.c` fits a design into an N×M sheet grid with one scale, optionally centers it across the assembled sheets, and supports ordering across rows or down columns. Rust now offers those fit-to-grid settings in **File → Print-ready page** and via CLI. Each sheet clips the same vector drawing to its world-coordinate tile. The resulting page labels identify the sheet's position in the assembled drawing.
 
-Rust uses the A4 or Letter printable area with its title band, default 12 mm margins, and padded drawing bounds. The legacy C compositor computes its bounds from the selected layer objects and prints native PostScript. The established single-page HTML path remains the default. Substrate and ruler output are still open.
+Rust uses the A4 or Letter printable area with its title band, default 12 mm margins, and padded drawing bounds. The legacy C compositor computes its bounds from the selected layer objects and prints native PostScript. The established single-page HTML path remains the default.
 
 Automated tests cover fit and centering math, normal single-page export, deterministic oversized page boundaries and order, invalid page counts, and GUI export. An end-to-end WeasyPrint 70 check converted the example wire into one A4 page and an oversized wire into two A4 pages. The first oversized sheet contained input A, and the second contained output Y. The opposite labels were absent from each sheet.
 
@@ -104,6 +105,14 @@ CLI regressions cover asymmetric fit and fixed-scale tile sizes and origins, mal
 
 In `print_properties_dialog.c`, the C dialog initializes checked layers from active or visible status and keeps a per-layer print flag across dialog openings. The final compositor in `print.c` uses the same selection flags to union layer extents and to place objects on sheets. The dialog's scale estimate uses maximum individual selected layer dimensions. Rust computes the page layout from the union of printable objects on checked layers, including gaps between those layers, and starts each dialog with the current visible layers checked. The compared C sources, including `objects/QCADLayer.c`, are byte-identical between the authoritative commit and pinned build fork.
 
-The GUI and CLI can explicitly include hidden layers for an export. Layer choices apply to cells, drawing labels and clock regions. The exporter retains its padding, title band and existing supported object set. A selection with no printable objects reports an error. Substrate and ruler rendering remain open.
+The GUI and CLI can explicitly include hidden layers for an export. Layer choices apply to cells, drawing labels, clock regions, substrates and rulers. The exporter retains its padding and title band. A selection with no printable objects reports an error.
 
 The CLI regression loads a multi-layer file containing a distant cell layer and hidden drawing layer. It verifies the default selection, explicit inclusion of the hidden drawing, and bounds and page counts after filtering. The egui regression unchecks a distant layer in the actual print dialog. On a separate two-layer wire, WeasyPrint produced four A4 sheets with the distant layer and one without it. Text extraction confirmed the distant label was excluded and the wire labels remained. The default one-page and fixed-scale exports for the unmodified wire matched the previous checkpoint byte for byte.
+
+### Native print outlines
+
+`QCADSubstrate.c` and `QCADRuler.c` are byte-identical between authoritative commit `3bc90302bddacebfff838c74fb91cc56500387ea` and the pinned C build fork. Their PostScript routines draw the saved bounding rectangles. The substrate uses the default black ink and omits the snap grid. The ruler clips its stroke to its own rectangle and uses the saved color. Ruler ticks and labels belong to the canvas. Both routines respect the compositor's physical stroke width, capped at 1 pt and skipped at or below 0.1 pt.
+
+The Rust exporter includes these objects in the bounds for their selected layers, even at scales where the outline disappears. A ruler with zero thickness prints as a thin SVG line. In a Ghostscript raster check, the original PostScript procedure painted a one-pixel trace for the equivalent degenerate clip. Monochrome uses the established Rust dark ink. The C ruler routine derives its gray level from the stored blue channel.
+
+The CLI regression uses the C-resaved ruler fixture, checks both objects independently through layer selection, and exercises two-sheet pagination, low scale and an axis-aligned ruler. Raster checks on WeasyPrint PDFs confirmed the substrate outline, the ruler on both sheets, and the axis-aligned line. The plain wire's single-page and fixed-scale output matched the prior checkpoint byte for byte. PostScript output and custom paper sizes remain differences from the original print workflow.

@@ -191,6 +191,57 @@ fn tiled_views(
     Ok(views)
 }
 
+fn native_outline_width(view: Bounds, paper_mm: [f64; 2]) -> Option<f64> {
+    // print.c defines linewidth in points and both native objects skip it at epsilon.
+    let points_per_nm = (paper_mm[0] / view.width).min(paper_mm[1] / view.height) * (72. / 25.4);
+    let points = (0.1 * points_per_nm).min(1.);
+    (points > 0.1).then(|| points / points_per_nm)
+}
+
+fn draw_ruler_outline(
+    drawing: &mut String,
+    bounds: Bounds,
+    rgb: [u16; 3],
+    monochrome: bool,
+    stroke: f64,
+) {
+    let Bounds {
+        x,
+        y,
+        width,
+        height,
+    } = bounds;
+    let [r, g, b] = rgb.map(|channel| channel >> 8);
+    let ink = if monochrome {
+        "#191919".into()
+    } else {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    };
+    let right = x + width;
+    let bottom = y + height;
+    let inset = stroke / 2.;
+    // Ghostscript paints a hairline when the C ruler's clip is degenerate.
+    if width == 0. || height == 0. {
+        writeln!(drawing, "<line data-print-object=\"ruler\" x1=\"{x}\" y1=\"{y}\" x2=\"{right}\" y2=\"{bottom}\" stroke=\"{ink}\" stroke-width=\"{inset}\"/>").unwrap();
+        return;
+    }
+    // For a rectangular ruler the clip keeps the inner half of the stroke.
+    write!(drawing, "<path data-print-object=\"ruler\" fill=\"{ink}\" fill-rule=\"evenodd\" d=\"M {x} {y} H {right} V {bottom} H {x} Z").unwrap();
+    if width > stroke && height > stroke {
+        write!(
+            drawing,
+            " M {} {} H {} V {} H {} Z",
+            x + inset,
+            y + inset,
+            right - inset,
+            bottom - inset,
+            x + inset
+        )
+        .unwrap();
+    }
+    drawing.push_str("\"/>\n");
+}
+
 pub fn write_html(
     design: &Design,
     title: &str,
@@ -222,16 +273,9 @@ pub fn write_html(
     let annotations: Vec<_> = design
         .annotations()
         .iter()
-        .filter(|a| {
-            let included = match &selected {
-                Some(included) => included[design.annotation_document_layer(a)],
-                None => a.visible,
-            };
-            included
-                && !matches!(
-                    a.kind,
-                    AnnotationKind::Substrate { .. } | AnnotationKind::Ruler { .. }
-                )
+        .filter(|a| match &selected {
+            Some(included) => included[design.annotation_document_layer(a)],
+            None => a.visible,
         })
         .collect();
     if selected.is_some() && cells.is_empty() && annotations.is_empty() {
@@ -296,9 +340,23 @@ pub fn write_html(
         .tiles
         .map(|tiles| tiled_views(bounds, [w, h], tiles))
         .transpose()?;
+    let view = tiles
+        .as_ref()
+        .and_then(|tiles| tiles.first())
+        .map_or(bounds, |&(_, _, view)| view);
+    let outline_width = native_outline_width(view, [w, h]);
     let title = escape(title);
     let mut drawing = String::new();
     for a in &annotations {
+        if let (AnnotationKind::Substrate { .. }, Some(stroke)) = (&a.kind, outline_width) {
+            let Bounds {
+                x,
+                y,
+                width,
+                height,
+            } = a.bounds;
+            writeln!(drawing, "<rect data-print-object=\"substrate\" x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" fill=\"none\" stroke=\"#000\" stroke-width=\"{stroke}\" stroke-linejoin=\"round\"/>").unwrap();
+        }
         if let AnnotationKind::ClockRegion { phase } = a.kind {
             let Bounds {
                 x,
@@ -347,6 +405,9 @@ pub fn write_html(
         }
     }
     for a in annotations {
+        if let (AnnotationKind::Ruler { rgb }, Some(stroke)) = (&a.kind, outline_width) {
+            draw_ruler_outline(&mut drawing, a.bounds, *rgb, options.monochrome, stroke);
+        }
         if let AnnotationKind::Label { text, rgb } = &a.kind {
             let [r, g, b] = rgb.map(|v| v >> 8);
             let ink = if options.monochrome || r + g + b > 625 {
