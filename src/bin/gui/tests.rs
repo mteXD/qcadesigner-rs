@@ -57,6 +57,49 @@ fn click(app: &mut App, ctx: &egui::Context, pos: Pos2) {
     frame(app, ctx, vec![], false);
 }
 #[test]
+fn keyboard_history_works_and_respects_text_focus_and_file_dialogs() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let add = app.layout["Add"].center();
+    click(&mut app, &ctx, add);
+    let viewport = app.layout["viewport"].center();
+    click(&mut app, &ctx, viewport);
+    assert_eq!(app.editor.design().cells.len(), 1);
+    let chord = |key, shift| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers {
+            ctrl: true,
+            command: true,
+            shift,
+            ..Default::default()
+        },
+    };
+    frame(&mut app, &ctx, vec![chord(Key::Z, false)], true);
+    assert!(app.editor.design().cells.is_empty());
+    frame(&mut app, &ctx, vec![chord(Key::Z, true)], true);
+    assert_eq!(app.editor.design().cells.len(), 1);
+    frame(&mut app, &ctx, vec![chord(Key::Z, false)], true);
+    frame(&mut app, &ctx, vec![chord(Key::Y, false)], true);
+    assert_eq!(app.editor.design().cells.len(), 1);
+
+    let field = app.layout["label"].center();
+    click(&mut app, &ctx, field);
+    assert!(ctx.wants_keyboard_input());
+    frame(&mut app, &ctx, vec![chord(Key::Z, false)], true);
+    assert_eq!(app.editor.design().cells.len(), 1);
+
+    ctx.memory_mut(|memory| memory.surrender_focus(egui::Id::new("cell_label")));
+    app.prompt_file(FileAction::Open);
+    frame(&mut app, &ctx, vec![chord(Key::Z, false)], true);
+    assert_eq!(app.editor.design().cells.len(), 1);
+}
+
+#[test]
 fn keyboard_zoom_is_camera_only_and_scoped() {
     let ctx = egui::Context::default();
     let mut app = App::default();

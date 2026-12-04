@@ -46,6 +46,8 @@ These APIs and headless GUI tests are implemented, but this alpha does not promi
 
 **Add.** Click to place a cell or drag to place cells along the snap grid. A stroke skips occupied sites on its destination layer, previews up to 256 sites, and commits as one undo step on release. Escape cancels the stroke. Double-click empty space in Select to place one cell without switching tools.
 
+Use **Ctrl+Z** to undo a circuit edit and **Ctrl+Shift+Z** or **Ctrl+Y** to redo it. A focused text field handles its own undo and redo.
+
 While the pointer is in the viewport (and a text field is not active): Ctrl+plus / Ctrl+equals and Ctrl+minus zoom, Ctrl+0 resets to 2 logical pixels/nm (100%), Ctrl+wheel zooms at pointer, wheel pans vertically, Shift+wheel pans horizontally, middle-button drag or Space+left drag pans, arrows pan continuously (Shift faster), Home fits visible circuit, F fits selection, Esc cancels a drag or clears selection. Trackpad zoom uses egui's zoom gesture. Zoom changes only the camera, not menu/ribbon fonts, global UI scale or simulation-panel layout; headless event tests cover keyboard scope, text-field focus, reset and coordinate anchoring. The simulation side panel contains the engine selector and inline expandable advanced controls; no nested engine dialogs. File/View menus and edit-ribbon actions retain the simulation/results panel.
 
 ## Final verification and desktop limitations

@@ -429,6 +429,31 @@ impl App {
         self.paint_stroke = None;
         self.invalidate_stale();
     }
+    fn history_shortcut(&mut self, ctx: &egui::Context) {
+        if self.file_prompt.is_some() || ctx.wants_keyboard_input() {
+            return;
+        }
+        let redo = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if (modifiers.ctrl || modifiers.mac_cmd) && !modifiers.alt => match key {
+                    egui::Key::Z => Some(modifiers.shift),
+                    egui::Key::Y if !modifiers.shift => Some(true),
+                    _ => None,
+                },
+                _ => None,
+            })
+        });
+        match redo {
+            Some(false) if self.editor.can_undo() => self.undo(),
+            Some(true) if self.editor.can_redo() => self.redo(),
+            _ => {}
+        }
+    }
     fn start(&mut self) {
         if self.job.is_some() || self.editor.is_dragging() {
             return;
@@ -486,6 +511,7 @@ impl App {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         self.poll(ctx);
         self.poll_print();
+        self.history_shortcut(ctx);
         self.graph_window(ctx);
         self.drawing_window(ctx);
         let busy = self.job.is_some();
@@ -551,12 +577,14 @@ impl App {
                 self.record("View", view.response.rect);
                 if ui
                     .add_enabled(self.editor.can_undo(), egui::Button::new("Undo"))
+                    .on_hover_text("Ctrl+Z")
                     .clicked()
                 {
                     self.undo();
                 }
                 if ui
                     .add_enabled(self.editor.can_redo(), egui::Button::new("Redo"))
+                    .on_hover_text("Ctrl+Shift+Z or Ctrl+Y")
                     .clicked()
                 {
                     self.redo();
