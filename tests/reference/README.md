@@ -228,3 +228,31 @@ functional crossover truth-table check.
   byte-regeneration check. The Rust regression suite and CI exercise the stored
   references and the commands above.
 - Do not treat this bounded validation as authorization to begin coherence work.
+
+### Independent crossover hold check
+
+The straight-through expectation from the fixture's pin positions is
+`Y1 = a` across the horizontal wire and `Y2 = b` down the vertical wire.
+The following explicit input table tests that expectation separately from
+the exhaustive C waveform comparison:
+
+```csv
+c0001,c0013,c0021,c0022
+0,0,0,0
+0,1,0,1
+1,0,1,0
+1,1,1,1
+```
+
+Run `qca simulate` on the unedited crossover with `--engine bistable
+--samples 1280 --randomize false --legacy-convergence true
+--layer-separation 11.5 --truth-table crossover-truth.csv --cycles 4
+--verify-phase 0.125 --threshold 0.5 --output crossover-verified.csv`.
+The phase samples clock zone 2 on its low hold plateau in the last cycle of
+each vector. The verifier rejects row 1 at sample 250, where Y2 is
+`+0.95424790` with expected bit 0. Omitting `--verify-phase` exports the
+diagnostic waveform. The observed outputs are `01, 01, 10, 10` in row order,
+and those bits hold at all 33 low-plateau samples in each final cycle.
+Y2 therefore fails the straight-through expectation for two rows. The
+explicit-vector C run and the cause of the vertical output behavior remain
+unverified.
