@@ -4,6 +4,7 @@
 #include "fileio.h"
 #include "bistable_simulation.h"
 #include "global_consts.h"
+#include "vector_table.h"
 #include "objects/QCADLayer.h"
 #include "objects/QCADLabel.h"
 #include "objects/QCADSubstrate.h"
@@ -11,7 +12,7 @@
 extern bistable_OP bistable_options;
 int main(int argc, char **argv) {
   DESIGN *design = NULL;
-  if (argc != 5) { fprintf(stderr, "usage: runner circuit.qca options seed output.csv\n"); return 2; }
+  if (argc != 5 && argc != 6) { fprintf(stderr, "usage: runner circuit.qca options seed output.csv [vectors.vt]\n"); return 2; }
   setlocale(LC_ALL, "C");
   g_type_class_ref(qcad_layer_get_type());
   g_type_class_ref(qcad_cell_get_type());
@@ -22,7 +23,16 @@ int main(int argc, char **argv) {
   if (!open_project_file(argv[1], &design) || !design) return 3;
   bistable_OP *options = open_bistable_options_file(argv[2]);
   if (!options || options->randomize_cells || options->animate_simulation || options->number_of_samples < 1) return 4;
-  simulation_data *data = run_bistable_simulation(EXHAUSTIVE_VERIFICATION, design, options, NULL);
+  VectorTable *vectors = NULL;
+  int mode = EXHAUSTIVE_VERIFICATION;
+  if (argc == 6) {
+    vectors = VectorTable_new();
+    VectorTable_fill(vectors, design);
+    vectors->pszFName = g_strdup(argv[5]);
+    if (VectorTable_load(vectors) != VTL_OK) return 9;
+    mode = VECTOR_TABLE;
+  }
+  simulation_data *data = run_bistable_simulation(mode, design, options, vectors);
   if (!data || data->number_samples != options->number_of_samples) return 5;
   FILE *out = fopen(argv[4], "w");
   if (!out) return 6;

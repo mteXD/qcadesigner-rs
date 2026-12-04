@@ -191,8 +191,9 @@ not cross-platform byte identity or general scientific validation.
 
 ## Limitations / validation roadmap
 
-- These are deterministic exhaustive **bistable** references only; no vector-table
-  runner interface, coherence vector engine, energy simulation or GUI execution.
+- The stored references use deterministic exhaustive **bistable** runs.
+  The bistable runner also accepts an optional native vector table for
+  diagnostics. Coherence and energy use the separate dynamic runner.
 - Byte identity is verified on the recorded toolchain; cross-libm/architecture or
   compiler versions can change rounding. Portable checking permits only the
   documented numerical differences and environment/result-hash differences.
@@ -253,6 +254,27 @@ each vector. The verifier rejects row 1 at sample 250, where Y2 is
 `+0.95424790` with expected bit 0. Omitting `--verify-phase` exports the
 diagnostic waveform. The observed outputs are `01, 01, 10, 10` in row order,
 and those bits hold at all 33 low-plateau samples in each final cycle.
-Y2 therefore fails the straight-through expectation for two rows. The
-explicit-vector C run and the cause of the vertical output behavior remain
-unverified.
+Y2 therefore fails the straight-through expectation for two rows.
+
+The pinned C runner reproduces the failure with the same explicit schedule.
+Use the stable-ID-labelled circuit and pass a fifth argument after the
+output path containing a native vector table. Write `%%VECTOR TABLE%%`,
+the active mask `11`, and four consecutive copies of each input row
+(`00`, `01`, `10`, `11`). C's bistable runner advances the clock once per
+native row. The repeated vectors match Rust's four cycles per truth row.
+Inputs match exactly across all 1,280 samples. The maximum absolute
+differences are below `3.08e-13` for the outputs and `7.62e-35 J` for the
+clocks. Both engines give the same four output pairs at hold.
+
+To isolate the interference, translate the horizontal wire (cell layer 1,
+`y=220 nm`) by `+1000 nm` along X in a disposable copy. This preserves the
+geometry within each wire and places the two wires beyond the 65 nm
+interaction radius. Under the same Rust input schedule, Y1 still follows
+`a` and Y2 now follows inverted `b`, yielding `01, 00, 11, 10`. The
+intervention identifies coupling between paths as the reason Y2 loses
+independence from `a`. In the bundled design the layer-3 bridge center
+`c0032` sits directly over horizontal cell `c0008` and their kink energy
+at 11.5 nm layer spacing is approximately `-1.94e-23 J`.
+The isolation check leaves the vertical polarity inversion as a separate
+circuit design issue. The original fixture and simulator equations remain
+the reference baseline.
