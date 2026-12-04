@@ -170,7 +170,7 @@ Use the `print_layer` numbers from the layer listing. They count all layer recor
 
 Substrates print as plain outlines. Rulers print as outlines or thin lines when drawn along a single axis. Their saved bounds count toward the page layout. The substrate grid and ruler graduations are canvas features, and the print exporter omits outlines below the original compositor's minimum stroke width.
 
-The CLI can also write native vector PostScript using the same paper, margins, layers and tiling settings.
+Choose **PostScript** under **Format** in **File → Print-ready page** to export a native vector `.ps` file using the current paper, margins, layers and tiling settings. Switching formats updates the suggested filename extension. If you leave off the extension, the dialog adds it before checking whether the output file already exists.
 
 ```sh
 qca print DESIGN.qca --format postscript --pages 2x1 --output DESIGN.ps

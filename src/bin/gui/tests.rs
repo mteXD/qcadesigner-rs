@@ -853,6 +853,80 @@ fn print_dialog_custom_paper_controls_fixed_scale_pagination() {
     assert!(html.contains("viewBox=\"-48 -102 116 204\""));
 }
 
+#[test]
+fn print_dialog_exports_postscript_and_updates_the_suffix() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    let mut design = Design::parse(include_str!("../../../tests/reference/wire.qca")).unwrap();
+    design.move_cell(4, 540., 0.).unwrap();
+    app.replace_document(design, None);
+    app.prompt_file(FileAction::Print);
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+
+    let base = std::env::temp_dir().join(format!("qca-gui-postscript-{}", std::process::id()));
+    set_file_dialog_path(&mut app, &ctx, &base.with_extension("html"));
+    let postscript = app.layout["file print PostScript"].center();
+    click(&mut app, &ctx, postscript);
+    let layers = app.layout["file tile"].center();
+    click(&mut app, &ctx, layers);
+    let fixed = app.layout["file fixed scale"].center();
+    click(&mut app, &ctx, fixed);
+    let margin = app.layout["file margin left"].center();
+    click(&mut app, &ctx, margin);
+    frame(&mut app, &ctx, vec![egui::Event::Text("60".into())], false);
+    frame(&mut app, &ctx, vec![key(Key::Enter)], false);
+
+    let submit = app.layout["file submit"].center();
+    click(&mut app, &ctx, submit);
+    let path = base.with_extension("ps");
+    let ps = std::fs::read_to_string(&path).unwrap();
+    assert!(!base.with_extension("html").exists());
+    assert_eq!(
+        app.status,
+        format!("Exported PostScript to {}", path.display())
+    );
+    assert!(ps.starts_with("%!PS-Adobe-3.0\n"));
+    assert!(ps.contains("%%Pages: 5\n"));
+    assert_eq!(ps.matches("\nshowpage\n").count(), 5);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn print_dialog_checks_extension_and_confirms_the_actual_output_path() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    let design = Design::parse(include_str!("../../../tests/reference/wire.qca")).unwrap();
+    app.replace_document(design, None);
+    app.prompt_file(FileAction::Print);
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let base = std::env::temp_dir().join(format!("qca-gui-print-suffix-{}", std::process::id()));
+    let mismatched = base.with_extension("ps");
+    set_file_dialog_path(&mut app, &ctx, &mismatched);
+    let submit = app.layout["file submit"].center();
+    click(&mut app, &ctx, submit);
+    assert!(!mismatched.exists());
+    assert!(app.file_prompt.is_some());
+
+    let html = base.with_extension("html");
+    std::fs::write(&html, "existing").unwrap();
+    set_file_dialog_path(&mut app, &ctx, &base);
+    let submit = app.layout["file submit"].center();
+    click(&mut app, &ctx, submit);
+    assert_eq!(std::fs::read_to_string(&html).unwrap(), "existing");
+    let confirm = app.layout["file overwrite"].center();
+    click(&mut app, &ctx, confirm);
+    let submit = app.layout["file submit"].center();
+    click(&mut app, &ctx, submit);
+    assert!(std::fs::read_to_string(&html)
+        .unwrap()
+        .starts_with("<!doctype html>"));
+    assert_eq!(app.status, format!("Exported HTML to {}", html.display()));
+    assert!(!base.exists());
+    std::fs::remove_file(html).unwrap();
+}
+
 fn print_dialog_export(
     fixed: bool,
     left_margin: Option<&str>,
@@ -912,11 +986,21 @@ fn print_dialog_export(
         custom_paper.is_some(),
         left_margin.unwrap_or("default")
     ));
+    set_file_dialog_path(&mut app, &ctx, &path);
+    let submit = app.layout["file submit"].center();
+    click(&mut app, &ctx, submit);
+    let html = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("could not read {}: {e}; {}", path.display(), app.status));
+    std::fs::remove_file(path).unwrap();
+    html
+}
+
+fn set_file_dialog_path(app: &mut App, ctx: &egui::Context, path: &std::path::Path) {
     let entry = app.layout["file path"].center();
-    click(&mut app, &ctx, entry);
+    click(app, ctx, entry);
     frame(
-        &mut app,
-        &ctx,
+        app,
+        ctx,
         vec![
             egui::Event::Key {
                 key: Key::A,
@@ -933,10 +1017,5 @@ fn print_dialog_export(
         ],
         true,
     );
-    let submit = app.layout["file submit"].center();
-    click(&mut app, &ctx, submit);
-    let html = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("could not read {}: {e}; {}", path.display(), app.status));
-    std::fs::remove_file(path).unwrap();
-    html
+    frame(app, ctx, vec![], false);
 }

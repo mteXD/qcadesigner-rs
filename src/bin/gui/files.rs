@@ -41,12 +41,66 @@ impl FileAction {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum PrintFormat {
+    #[default]
+    Html,
+    PostScript,
+}
+
+impl PrintFormat {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Html => "HTML",
+            Self::PostScript => "PostScript",
+        }
+    }
+
+    fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Html => &["html", "htm"],
+            Self::PostScript => &["ps"],
+        }
+    }
+
+    fn has_file_name(path: &Path) -> bool {
+        path.file_name().is_some()
+            && !path.is_dir()
+            && !path
+                .as_os_str()
+                .to_string_lossy()
+                .ends_with(std::path::is_separator)
+    }
+
+    fn destination(self, path: &Path) -> Result<PathBuf, String> {
+        if !Self::has_file_name(path) {
+            return Err("Enter an output file name.".into());
+        }
+        let Some(extension) = path.extension().filter(|extension| !extension.is_empty()) else {
+            return Ok(path.with_extension(self.extensions()[0]));
+        };
+        if self
+            .extensions()
+            .iter()
+            .any(|expected| extension.eq_ignore_ascii_case(expected))
+        {
+            return Ok(path.to_path_buf());
+        }
+        Err(format!(
+            "Use a .{} file name for {} export.",
+            self.extensions()[0],
+            self.name()
+        ))
+    }
+}
+
 pub(super) struct FilePrompt {
     action: FileAction,
     path: String,
     confirmed: bool,
     error: Option<String>,
     print: Options,
+    print_format: PrintFormat,
 }
 impl App {
     pub(super) fn prompt_file(&mut self, action: FileAction) {
@@ -65,6 +119,7 @@ impl App {
             confirmed: false,
             error: None,
             print: Options::default(),
+            print_format: PrintFormat::default(),
         });
     }
     pub(super) fn file_dialog(&mut self, ctx: &egui::Context) {
@@ -79,6 +134,30 @@ impl App {
                 FileAction::Open | FileAction::New | FileAction::Close
             );
             let discard = changing && self.editor.is_dirty();
+            if prompt.action == FileAction::Print {
+                let previous = prompt.print_format;
+                ui.horizontal(|ui| {
+                    ui.label("Format");
+                    ui.selectable_value(&mut prompt.print_format, PrintFormat::Html, "HTML");
+                    let ps = ui.selectable_value(
+                        &mut prompt.print_format,
+                        PrintFormat::PostScript,
+                        "PostScript",
+                    );
+                    self.record("file print PostScript", ps.rect);
+                });
+                if prompt.print_format != previous {
+                    let path = Path::new(prompt.path.trim());
+                    if PrintFormat::has_file_name(path) {
+                        prompt.path = path
+                            .with_extension(prompt.print_format.extensions()[0])
+                            .to_string_lossy()
+                            .into_owned();
+                    }
+                    prompt.confirmed = false;
+                    prompt.error = None;
+                }
+            }
             if prompt.action.file() {
                 ui.label("Path");
                 let entry = ui.text_edit_singleline(&mut prompt.path);
@@ -88,7 +167,13 @@ impl App {
                     prompt.error = None;
                 }
                 if ui.button("Browse…").clicked() {
-                    let picker = rfd::FileDialog::new();
+                    let mut picker = rfd::FileDialog::new();
+                    if prompt.action == FileAction::Print {
+                        picker = picker.add_filter(
+                            prompt.print_format.name(),
+                            prompt.print_format.extensions(),
+                        );
+                    }
                     let chosen = if prompt.action.writing() {
                         picker.set_file_name(&prompt.path).save_file()
                     } else {
@@ -249,16 +334,30 @@ impl App {
                 }
             }
             let path = PathBuf::from(prompt.path.trim());
-            let overwrite = prompt.action.writing() && path.exists();
+            let destination = if prompt.action == FileAction::Print && !path.as_os_str().is_empty()
+            {
+                prompt.print_format.destination(&path)
+            } else {
+                Ok(path.clone())
+            };
+            let overwrite =
+                prompt.action.writing() && destination.as_ref().is_ok_and(|path| path.exists());
             if discard {
                 let check = ui.checkbox(&mut prompt.confirmed, "Discard unsaved circuit changes");
                 self.record("file discard", check.rect);
             }
             if overwrite {
-                ui.checkbox(&mut prompt.confirmed, "Replace the existing file");
+                let check = ui.checkbox(&mut prompt.confirmed, "Replace the existing file");
+                self.record("file overwrite", check.rect);
             }
-            if let Some(error) = &prompt.error {
-                ui.colored_label(Color32::LIGHT_RED, error);
+            match (&destination, &prompt.error) {
+                (Err(error), _) | (_, Some(error)) => {
+                    ui.colored_label(Color32::LIGHT_RED, error);
+                }
+                (Ok(destination), None) if *destination != path => {
+                    ui.label(format!("Output file: {}", destination.display()));
+                }
+                _ => {}
             }
             ui.horizontal(|ui| {
                 let cancel = ui.button("Cancel");
@@ -267,11 +366,18 @@ impl App {
                     finish = true;
                 }
                 let allow = (!discard && !overwrite || prompt.confirmed)
-                    && (!prompt.action.file() || !prompt.path.trim().is_empty());
-                let submit = ui.add_enabled(allow, egui::Button::new(prompt.action.title()));
+                    && destination
+                        .as_ref()
+                        .is_ok_and(|path| !prompt.action.file() || !path.as_os_str().is_empty());
+                let label = if prompt.action == FileAction::Print {
+                    format!("Export {}", prompt.print_format.name())
+                } else {
+                    prompt.action.title().into()
+                };
+                let submit = ui.add_enabled(allow, egui::Button::new(label));
                 self.record("file submit", submit.rect);
-                if submit.clicked() {
-                    match self.perform_file(prompt.action, &path, &prompt.print, prompt.confirmed) {
+                if let (true, Ok(path)) = (submit.clicked(), destination) {
+                    match self.perform_file(&prompt, &path) {
                         Ok(()) => {
                             if prompt.action == FileAction::Close {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -287,14 +393,9 @@ impl App {
             self.file_prompt = Some(prompt);
         }
     }
-    fn perform_file(
-        &mut self,
-        action: FileAction,
-        path: &Path,
-        options: &Options,
-        overwrite: bool,
-    ) -> Result<(), String> {
-        match action {
+    fn perform_file(&mut self, prompt: &FilePrompt, path: &Path) -> Result<(), String> {
+        let overwrite = prompt.confirmed;
+        match prompt.action {
             FileAction::New => self.replace_document(Design::empty(), None),
             FileAction::Close => self.allow_close = true,
             FileAction::Open => {
@@ -322,12 +423,23 @@ impl App {
                     .and_then(|s| s.to_str())
                     .unwrap_or("QCA design");
                 let mut bytes = Vec::new();
-                print::write_html(self.editor.design(), title, options.clone(), &mut bytes)?;
+                let options = prompt.print.clone();
+                let design = self.editor.design();
+                match prompt.print_format {
+                    PrintFormat::Html => print::write_html(design, title, options, &mut bytes)?,
+                    PrintFormat::PostScript => {
+                        print::write_postscript(design, title, options, &mut bytes)?
+                    }
+                }
                 use std::io::Write;
                 export_file(path, overwrite)?
                     .write_all(&bytes)
                     .map_err(|e| e.to_string())?;
-                self.status = format!("Exported {}", path.display());
+                self.status = format!(
+                    "Exported {} to {}",
+                    prompt.print_format.name(),
+                    path.display()
+                );
             }
             FileAction::Diagnostic => {
                 let trace = self
@@ -347,7 +459,7 @@ impl App {
             }
             FileAction::OpenVectors | FileAction::SaveVectors => {
                 let width = self.editor.design().io(Function::Input).len();
-                if action == FileAction::OpenVectors {
+                if prompt.action == FileAction::OpenVectors {
                     let contents = fs::read_to_string(path).map_err(|e| e.to_string())?;
                     VectorTable::parse(&contents, width)?;
                     self.vector_text = contents;

@@ -129,4 +129,6 @@ The original `print.c` emits document and page comments, object-specific PostScr
 
 The CLI regression checks deterministic output, shared tile count, page size, layer filtering and escaped text. Ghostscript rendered a custom landscape wire export into four pages with the expected MediaBox and with A and Y on the first and fourth sheets. A two-page A4 export also rendered the substrate, the ruler across the page boundary, a clock region and a drawing label. The default HTML exports for the wire, ruler and demux matched the prior build byte for byte.
 
-PostScript text uses Helvetica with Latin-1 encoding and replaces unsupported characters with `?`. The GUI continues to export HTML. Native print command integration and platform printer checks remain separate.
+PostScript text uses Helvetica with Latin-1 encoding and replaces unsupported characters with `?`. The GUI offers both formats in **File → Print-ready page** and defaults to HTML. The format choice updates the filename suffix, and the dialog checks the actual destination before allowing an overwrite. Both formats receive the full dialog layout options. The GUI regression covers suffix changes, format mismatch, extension completion, overwrite confirmation and fixed-scale pagination with a custom margin. Ghostscript rendered the five-sheet A4 export produced by the GUI test, with A on the first sheet and Y on the last.
+
+Native print command integration, platform printer checks, the full C preset list and alternate input units remain open.
