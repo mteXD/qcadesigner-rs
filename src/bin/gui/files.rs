@@ -104,7 +104,34 @@ impl App {
             if prompt.action == FileAction::Print {
                 ui.checkbox(&mut prompt.print.landscape, "Landscape");
                 ui.checkbox(&mut prompt.print.monochrome, "Monochrome");
-                ui.checkbox(&mut prompt.print.letter, "US Letter");
+                let mut custom = prompt.print.custom_paper_mm.is_some();
+                ui.add_enabled(
+                    !custom,
+                    egui::Checkbox::new(&mut prompt.print.letter, "US Letter"),
+                );
+                let custom_toggle = ui.checkbox(&mut custom, "Custom paper size");
+                self.record("file custom paper", custom_toggle.rect);
+                if custom_toggle.changed() {
+                    prompt.print.custom_paper_mm = custom.then(|| prompt.print.preset_paper_mm());
+                    if custom {
+                        prompt.print.letter = false;
+                    }
+                    prompt.error = None;
+                }
+                if let Some([width, height]) = &mut prompt.print.custom_paper_mm {
+                    ui.label("Dimensions in mm before landscape rotation");
+                    ui.horizontal(|ui| {
+                        ui.label("Width");
+                        let width = ui.add(egui::DragValue::new(width).speed(1.));
+                        self.record("file paper width", width.rect);
+                        ui.label("Height");
+                        let height = ui.add(egui::DragValue::new(height).speed(1.));
+                        self.record("file paper height", height.rect);
+                        if width.changed() || height.changed() {
+                            prompt.error = None;
+                        }
+                    });
+                }
                 let layer_picker = ui.collapsing("Layers to print", |ui| {
                     let mut selected = Vec::new();
                     let mut changed = false;

@@ -984,3 +984,101 @@ fn print_native_substrate_and_ruler_match_postscript_outlines() {
     assert!(zero_height.contains("viewBox=\"-16 19 92 12\""));
     assert!(zero_height.contains("<line data-print-object=\"ruler\" x1=\"-10\" y1=\"25\" x2=\"70\" y2=\"25\" stroke=\"#00ffff\""));
 }
+
+#[test]
+fn print_custom_paper_rotates_dimensions_and_keeps_margins_on_their_edges() {
+    let scratch = Scratch::new();
+    let path = |name: &str| scratch.0.join(name).to_str().unwrap().to_owned();
+    let wire = path("wide.qca");
+    let output = cli(&[
+        "move",
+        "tests/reference/wire.qca",
+        "--cell",
+        "c0004",
+        "--dx",
+        "540",
+        "--dy",
+        "0",
+        "--output",
+        &wire,
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    for (landscape, size, sheets, second_view) in [
+        ("false", "140.5mm 240.5mm", 7, "85.5 -24 100.5 198.5"),
+        ("true", "240.5mm 140.5mm", 4, "185.5 -24 200.5 98.5"),
+    ] {
+        let page = path(&format!("{landscape}.html"));
+        let output = cli(&[
+            "print",
+            &wire,
+            "--paper-size",
+            "140.5x240.5",
+            "--landscape",
+            landscape,
+            "--margins",
+            "20,15,10,25",
+            "--scale",
+            "1",
+            "--center",
+            "false",
+            "--output",
+            &page,
+        ]);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let html = fs::read_to_string(page).unwrap();
+        assert!(html.contains(&format!("size:{size};margin:20mm 15mm 10mm 25mm")));
+        assert_eq!(
+            html.matches("<section class=\"print-tile\"").count(),
+            sheets
+        );
+        assert!(html.contains(&format!("viewBox=\"{second_view}\"")));
+    }
+}
+
+#[test]
+fn print_custom_paper_rejects_invalid_dimensions_and_presets_before_creating_output() {
+    let scratch = Scratch::new();
+    let path = scratch.0.join("invalid.html");
+    for (size, letter, message) in [
+        (
+            "100,200",
+            "false",
+            "expected --paper-size WIDTHxHEIGHT in mm",
+        ),
+        ("0x200", "false", "positive, finite dimensions"),
+        ("100x-200", "false", "positive, finite dimensions"),
+        ("NaNx200", "false", "positive, finite dimensions"),
+        ("100xinf", "false", "positive, finite dimensions"),
+        ("24x200", "false", "print margins leave no drawing area"),
+        ("100x36", "false", "print margins leave no drawing area"),
+        (
+            "100x200",
+            "true",
+            "choose either custom paper size or US Letter",
+        ),
+    ] {
+        let output = cli(&[
+            "print",
+            "tests/reference/wire.qca",
+            "--paper-size",
+            size,
+            "--letter",
+            letter,
+            "--output",
+            path.to_str().unwrap(),
+        ]);
+        assert!(!output.status.success(), "{size} {letter}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(message), "{size} {letter}: {stderr}");
+        assert!(!path.exists());
+    }
+}

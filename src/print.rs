@@ -19,10 +19,51 @@ pub struct Options {
     pub landscape: bool,
     pub monochrome: bool,
     pub letter: bool,
+    /// Unrotated width and height in millimeters.
+    pub custom_paper_mm: Option<[f64; 2]>,
     pub margins: Margins,
     pub tiles: Option<Tiles>,
     /// Zero-based document layer indices. By default, print visible layers.
     pub layers: Option<Vec<usize>>,
+}
+
+impl Options {
+    pub fn preset_paper_mm(&self) -> [f64; 2] {
+        if self.letter {
+            [215.9, 279.4]
+        } else {
+            [210., 297.]
+        }
+    }
+
+    fn paper(&self) -> Result<([f64; 2], String)> {
+        if self.letter && self.custom_paper_mm.is_some() {
+            return Err("choose either custom paper size or US Letter".into());
+        }
+        let [mut width, mut height] = self
+            .custom_paper_mm
+            .unwrap_or_else(|| self.preset_paper_mm());
+        // Tenths of a millimeter preserve the exact printable sizes of the presets.
+        let valid = |mm: f64| mm > 0. && (mm * 10.).is_finite();
+        if !valid(width) || !valid(height) {
+            return Err("paper width and height must be positive, finite dimensions in mm".into());
+        }
+        if self.landscape {
+            std::mem::swap(&mut width, &mut height);
+        }
+        let css = if self.custom_paper_mm.is_some() {
+            format!("{width}mm {height}mm")
+        } else {
+            let preset = if self.letter { "letter" } else { "A4" };
+            let orientation = if self.landscape {
+                "landscape"
+            } else {
+                "portrait"
+            };
+            format!("{preset} {orientation}")
+        };
+        Ok(([width * 10., height * 10.], css))
+    }
 }
 
 /// Distances in millimeters from the edges of the oriented sheet.
@@ -46,7 +87,7 @@ impl Default for Margins {
 }
 
 impl Margins {
-    fn page_geometry(self, letter: bool, landscape: bool) -> Result<([f64; 2], String)> {
+    fn page_geometry(self, paper_tenths_mm: [f64; 2]) -> Result<([f64; 2], String)> {
         let Self {
             top,
             right,
@@ -59,15 +100,7 @@ impl Margins {
         {
             return Err("print margins must be finite and nonnegative (mm)".into());
         }
-        // Paper dimensions in tenths of a millimeter keep default Letter output exact.
-        let (mut width, mut height) = if letter {
-            (2159., 2794.)
-        } else {
-            (2100., 2970.)
-        };
-        if landscape {
-            std::mem::swap(&mut width, &mut height);
-        }
+        let [width, height] = paper_tenths_mm;
         const TITLE_BAND_MM: f64 = 12.;
         let width = (width - 10. * (left + right)) / 10.;
         let height = (height - 10. * (top + bottom + TITLE_BAND_MM)) / 10.;
@@ -321,15 +354,8 @@ pub fn write_html(
             COLORS[phase]
         }
     };
-    let paper = if options.letter { "letter" } else { "A4" };
-    let orientation = if options.landscape {
-        "landscape"
-    } else {
-        "portrait"
-    };
-    let ([w, h], margins) = options
-        .margins
-        .page_geometry(options.letter, options.landscape)?;
+    let (paper_tenths_mm, paper) = options.paper()?;
+    let ([w, h], margins) = options.margins.page_geometry(paper_tenths_mm)?;
     let bounds = Bounds {
         x: lo[0] - 6.,
         y: lo[1] - 6.,
@@ -420,7 +446,7 @@ pub fn write_html(
             writeln!(drawing,"<text x=\"{}\" y=\"{}\" font-size=\"{font}\" fill=\"{ink}\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">{}</text>",a.bounds.x,a.bounds.y+font,a.bounds.width,escape(text)).unwrap();
         }
     }
-    let header=format!("<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<style>@page{{size:{paper} {orientation};margin:{margins}}}body{{margin:0;color:#191919;font:12pt sans-serif}}h1{{font-size:12pt;line-height:5mm;margin:0 0 3mm;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}svg{{display:block;max-width:100%;height:auto}}@media print{{svg{{width:{w}mm;height:{h}mm;break-inside:avoid}}.print-tile:not(:last-child){{break-after:page}}}}</style>\n<body>\n");
+    let header=format!("<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<style>@page{{size:{paper};margin:{margins}}}body{{margin:0;color:#191919;font:12pt sans-serif}}h1{{font-size:12pt;line-height:5mm;margin:0 0 3mm;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}svg{{display:block;max-width:100%;height:auto}}@media print{{svg{{width:{w}mm;height:{h}mm;break-inside:avoid}}.print-tile:not(:last-child){{break-after:page}}}}</style>\n<body>\n");
     let mut write = || -> std::io::Result<()> {
         writer.write_all(header.as_bytes())?;
         let mut page = |caption: &str,

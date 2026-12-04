@@ -192,3 +192,5 @@ The [custom margin checkpoint](PORTING.md#custom-print-margins) adds per-edge mi
 The [print layer checkpoint](PORTING.md#print-layer-selection) adds explicit layer selection and verifies its effect on content and page bounds.
 
 The [native print outlines checkpoint](PORTING.md#native-print-outlines) adds substrate and ruler outlines, including their contribution to the selected layers' page bounds.
+
+The [custom paper checkpoint](PORTING.md#custom-paper-dimensions) adds millimeter dimensions to the GUI and CLI. PDF checks cover the MediaBox and fixed-scale page counts in both orientations. Native PostScript remains open.

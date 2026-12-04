@@ -157,6 +157,8 @@ For a fixed physical scale, select **Use fixed scale** after enabling tiled prin
 
 Set each sheet edge under **Margins (mm)** or use `--margins TOP,RIGHT,BOTTOM,LEFT`, for example `--margins 20,25,15,35`. Each edge defaults to 12 mm. Margins apply to the selected paper orientation in all three print modes. They must be finite and nonnegative and leave room for the drawing and its 12 mm title band.
 
+For a different sheet size, enable **Custom paper size** or pass `--paper-size 140.5x240.5` in width-by-height millimeters. Landscape swaps the two dimensions and keeps the margins on their named edges. Custom dimensions must be positive and finite. Use the paper size specified by the exported page when printing or saving to PDF.
+
 Open **Layers to print** in the print dialog to choose which layers contribute to the drawing and its page bounds. An open print dialog starts with the visible layers checked, and you can also check a hidden layer for that export.
 
 ```sh

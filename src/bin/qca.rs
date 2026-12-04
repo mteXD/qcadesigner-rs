@@ -23,6 +23,7 @@ qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|rename-lay
 qca graph-csv GRAPH --output traces.csv
 qca inspect CIRCUIT.qca [--annotations true | --layers true]
 qca print CIRCUIT.qca --output PAGE.html [--landscape true --monochrome true --letter true]
+  --paper-size WIDTHxHEIGHT sets custom dimensions in mm before landscape rotation.
   --margins TOP,RIGHT,BOTTOM,LEFT sets the four paper margins in mm (default 12 each).
   --layers 1,3 prints only those document layers (see inspect --layers true).
   --pages COLSxROWS or --scale MM_PER_NM tiles at a common scale.
@@ -166,6 +167,7 @@ fn run() -> Result<()> {
                 "landscape",
                 "monochrome",
                 "letter",
+                "paper-size",
                 "margins",
                 "layers",
                 "pages",
@@ -232,6 +234,17 @@ fn run() -> Result<()> {
             landscape: parse(&m, "landscape", false)?,
             monochrome: parse(&m, "monochrome", false)?,
             letter: parse(&m, "letter", false)?,
+            custom_paper_mm: m
+                .get("paper-size")
+                .map(|value| {
+                    let error = "expected --paper-size WIDTHxHEIGHT in mm";
+                    let (width, height) = value.split_once('x').ok_or(error)?;
+                    Ok::<_, &str>([
+                        width.trim().parse::<f64>().map_err(|_| error)?,
+                        height.trim().parse::<f64>().map_err(|_| error)?,
+                    ])
+                })
+                .transpose()?,
             margins,
             tiles,
             layers: m

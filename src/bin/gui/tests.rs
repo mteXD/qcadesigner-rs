@@ -816,14 +816,14 @@ fn ruler_axis_aligned_pick_and_update_are_undoable() {
 
 #[test]
 fn print_dialog_exports_two_tiles_when_selected() {
-    let html = print_dialog_export(false, None, false);
+    let html = print_dialog_export(false, None, false, None);
     assert_eq!(html.matches("<section class=\"print-tile\"").count(), 2);
     assert!(html.contains("Page 2/2 · Column 2, row 1"));
 }
 
 #[test]
 fn print_dialog_fixed_scale_paginates_oversized_design() {
-    let html = print_dialog_export(true, None, false);
+    let html = print_dialog_export(true, None, false, None);
     assert_eq!(html.matches("<section class=\"print-tile\"").count(), 4);
     assert!(html.contains("Page 4/4 · Column 4, row 1"));
     assert!(html.contains("viewBox=\"-72 -130.5 186 261\""));
@@ -831,7 +831,7 @@ fn print_dialog_fixed_scale_paginates_oversized_design() {
 
 #[test]
 fn print_dialog_left_margin_changes_fixed_scale_sheet_count() {
-    let html = print_dialog_export(true, Some("60"), false);
+    let html = print_dialog_export(true, Some("60"), false, None);
     assert!(html.contains("margin:12mm 12mm 12mm 60mm"));
     assert_eq!(html.matches("<section class=\"print-tile\"").count(), 5);
     assert!(html.contains("viewBox=\"-45 -130.5 138 261\""));
@@ -839,13 +839,26 @@ fn print_dialog_left_margin_changes_fixed_scale_sheet_count() {
 
 #[test]
 fn print_dialog_unchecking_distant_layer_excludes_content_and_bounds() {
-    let html = print_dialog_export(true, None, true);
+    let html = print_dialog_export(true, None, true, None);
     assert_eq!(html.matches("<section class=\"print-tile\"").count(), 1);
     assert!(html.contains("viewBox=\"-63 -130.5 186 261\""));
     assert!(!html.contains(">FAR</text>"));
 }
 
-fn print_dialog_export(fixed: bool, left_margin: Option<&str>, exclude_layer: bool) -> String {
+#[test]
+fn print_dialog_custom_paper_controls_fixed_scale_pagination() {
+    let html = print_dialog_export(true, None, false, Some(["140", "240"]));
+    assert!(html.contains("@page{size:140mm 240mm;margin:12mm}"));
+    assert_eq!(html.matches("<section class=\"print-tile\"").count(), 6);
+    assert!(html.contains("viewBox=\"-48 -102 116 204\""));
+}
+
+fn print_dialog_export(
+    fixed: bool,
+    left_margin: Option<&str>,
+    exclude_layer: bool,
+    custom_paper: Option<[&str; 2]>,
+) -> String {
     let ctx = egui::Context::default();
     let mut app = App::default();
     let mut design = Design::parse(include_str!("../../../tests/reference/wire.qca")).unwrap();
@@ -862,6 +875,16 @@ fn print_dialog_export(fixed: bool, left_margin: Option<&str>, exclude_layer: bo
     app.prompt_file(FileAction::Print);
     frame(&mut app, &ctx, vec![], false);
     frame(&mut app, &ctx, vec![], false);
+    if let Some([width, height]) = custom_paper {
+        let toggle = app.layout["file custom paper"].center();
+        click(&mut app, &ctx, toggle);
+        for (field, value) in [("file paper width", width), ("file paper height", height)] {
+            let entry = app.layout[field].center();
+            click(&mut app, &ctx, entry);
+            frame(&mut app, &ctx, vec![egui::Event::Text(value.into())], false);
+            frame(&mut app, &ctx, vec![key(Key::Enter)], false);
+        }
+    }
     let toggle = app.layout["file tile"].center();
     click(&mut app, &ctx, toggle);
     if fixed {
@@ -884,8 +907,9 @@ fn print_dialog_export(fixed: bool, left_margin: Option<&str>, exclude_layer: bo
         click(&mut app, &ctx, layer);
     }
     let path = std::env::temp_dir().join(format!(
-        "qca-gui-tiles-{}-{fixed}-{exclude_layer}-{}.html",
+        "qca-gui-tiles-{}-{fixed}-{exclude_layer}-{}-{}.html",
         std::process::id(),
+        custom_paper.is_some(),
         left_margin.unwrap_or("default")
     ));
     let entry = app.layout["file path"].center();
