@@ -203,10 +203,27 @@ not cross-platform byte identity or general scientific validation.
   independent Rust runs reported zero unconverged samples in all eight cases.
 - This is not broad scientific parity across arbitrary multilayer circuits,
   buses, rotated cells, vector schedules or marginal/metastable designs. The
-  upstream integer layer-separation behavior remains unchanged and is not
-  exercised by these single-cell-layer fixtures.
+  checked-in waveform fixtures use single cell layers. In the C bistable
+  coupling calculation, the integer argument is the layer index difference.
+  It is multiplied by the configured floating-point spacing in nanometers.
 - Upstream deprecation and pointer-width diagnostic warnings remain visible in
   build logs; no compatibility/warning patches are silently applied to upstream.
+
+### Multilayer smoke check
+
+The smallest bundled example with multiple populated cell layers,
+`circuits/USE_charac_crossover.qca`, has 27, 2, and 5 cells on its three cell
+layers. The existing legacy runner and Rust CLI used the unchanged
+`bistable.options` settings, including the 11.5 nm spacing and 65 nm radius,
+with randomization off and seed 123. To repeat, prepare the circuit with
+`regenerate.labelled_copy`, run the legacy runner on that copy, and run
+`qca simulate` on the same copy with `--samples 1280 --randomize false
+--legacy-convergence true --seed 123 --layer-separation 11.5` and the remaining
+bistable defaults. Compare by ID using `canonical_csv` and `portable_compare`.
+All 1,280 samples passed the existing tolerances. Inputs matched exactly.
+Maximum absolute errors were 1.07e-13 in output polarization and 6.23e-35 J
+on the clocks. This checks waveform agreement on one fixture without a
+functional crossover truth-table check.
 - Full-waveform numerical tolerances are separate from the strict C reference
   byte-regeneration check. The Rust regression suite and CI exercise the stored
   references and the commands above.
