@@ -135,7 +135,7 @@ fn keyboard_zoom_is_camera_only_and_scoped() {
     assert_eq!(app.camera.zoom, zoom);
     app.set_action(Action::Add);
     frame(&mut app, &ctx, vec![], false);
-    let label = app.layout["label"].center();
+    let label = app.layout["new cell label"].center();
     click(&mut app, &ctx, label);
     assert!(ctx.wants_keyboard_input());
     frame(
@@ -236,12 +236,14 @@ fn snapped_properties_overlap_history_save_and_new_document() {
     app.move_selected();
     let c = app.editor.design().cell(id).unwrap();
     assert_eq!((c.x, c.y), (17., -13.));
-    app.draft_function = Function::Fixed;
-    app.draft_clock = 3;
-    app.draft_label = "fixed +".into();
-    app.draft_set_polarization = true;
-    app.draft_polarization = 0.5;
-    app.apply_properties();
+    app.editor
+        .edit_selection(CellEdit {
+            function: Some(Function::Fixed),
+            clock: Some(3),
+            label: Some("fixed +".into()),
+            polarization: Some(0.5),
+        })
+        .unwrap();
     let c = app.editor.design().cell(id).unwrap();
     assert_eq!(
         (c.function, c.clock, c.label.as_str()),
@@ -265,6 +267,80 @@ fn snapped_properties_overlap_history_save_and_new_document() {
     assert!(app.editor.design().cells.is_empty());
     assert!(!app.editor.is_dirty() && !app.editor.can_undo() && app.editor.selection().is_empty());
     assert_eq!(app.editor.tool(), Tool::Select);
+}
+
+#[test]
+fn selected_cell_properties_apply_live_without_replacing_other_fields() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    for (x, role, clock, label) in [
+        (0., Function::Input, 0, "A"),
+        (40., Function::Output, 1, "Y"),
+    ] {
+        app.placement.function = role;
+        app.placement.clock = clock;
+        app.placement.label = label.into();
+        app.add_at(x, 0.);
+    }
+    app.editor.select([1, 2]).unwrap();
+    app.read_properties();
+    let unchanged = app.editor.identity();
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    assert_eq!(app.editor.identity(), unchanged);
+
+    set_file_dialog_text(&mut app, &ctx, "phase", "3".into());
+    assert!(app.editor.design().cells.iter().all(|cell| cell.clock == 3));
+    assert_eq!(
+        app.editor.design().cell(1).unwrap().function,
+        Function::Input
+    );
+    assert_eq!(
+        app.editor.design().cell(2).unwrap().function,
+        Function::Output
+    );
+    frame(&mut app, &ctx, vec![key(Key::Enter)], false);
+
+    let role = app.layout["role"].center();
+    click(&mut app, &ctx, role);
+    let fixed = app.layout["role fixed"].center();
+    click(&mut app, &ctx, fixed);
+    assert!(app
+        .editor
+        .design()
+        .cells
+        .iter()
+        .all(|cell| cell.function == Function::Fixed));
+
+    set_file_dialog_text(&mut app, &ctx, "polarization", "0.5".into());
+    let design = app.editor.design();
+    for cell in &design.cells {
+        let polarization = (cell.dots[0].charge - cell.dots[1].charge) / 1.602_176_462e-19;
+        assert!((polarization - 0.5).abs() < 1e-12);
+    }
+    assert_eq!(design.cell(1).unwrap().label, "A");
+    assert_eq!(design.cell(2).unwrap().label, "Y");
+    frame(&mut app, &ctx, vec![key(Key::Enter)], false);
+    set_file_dialog_text(&mut app, &ctx, "label", "fixed".into());
+    assert!(ctx.wants_keyboard_input());
+    assert!(app
+        .editor
+        .design()
+        .cells
+        .iter()
+        .all(|cell| cell.label == "fixed" && cell.clock == 3));
+
+    app.undo();
+    assert_eq!(app.editor.design().cell(1).unwrap().label, "A");
+    assert_eq!(app.editor.design().cell(2).unwrap().label, "Y");
+
+    app.set_action(Action::Add);
+    frame(&mut app, &ctx, vec![], false);
+    set_file_dialog_text(&mut app, &ctx, "new cell phase", "2".into());
+    assert!(app.editor.design().cells.iter().all(|cell| cell.clock == 3));
+    app.add_at(80., 0.);
+    assert_eq!(app.editor.design().cells.len(), 3);
+    assert_eq!(app.editor.design().cell(3).unwrap().clock, 2);
 }
 
 fn completed_job(app: &mut App) -> Arc<AtomicBool> {
@@ -425,7 +501,7 @@ fn drag_add_fills_skipped_grid_sites_and_undoes_in_one_step() {
     let mut app = App::default();
     app.add_at(40., 0.);
     app.set_action(Action::Add);
-    app.draft_clock = 2;
+    app.placement.clock = 2;
     frame(&mut app, &ctx, vec![], false);
     frame(&mut app, &ctx, vec![], false);
     let r = app.layout["viewport"];
@@ -747,9 +823,9 @@ fn double_click_empty_places_once_with_defaults_and_preserves_mode() {
         let ctx = egui::Context::default();
         let mut app = App::default();
         app.set_action(action);
-        app.draft_clock = 3;
-        app.draft_function = Function::Input;
-        app.draft_label = "quick".into();
+        app.placement.clock = 3;
+        app.placement.function = Function::Input;
+        app.placement.label = "quick".into();
         frame(&mut app, &ctx, vec![], false);
         frame(&mut app, &ctx, vec![], false);
         let pos = app.layout["viewport"].center() + Vec2::new(13., 11.);

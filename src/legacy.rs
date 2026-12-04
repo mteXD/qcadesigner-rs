@@ -623,6 +623,20 @@ impl Design {
     }
 
     pub fn edit_cell(&mut self, id: usize, edit: CellEdit) -> Result<()> {
+        self.edit_cell_impl(id, edit, true)
+    }
+
+    /// Keep the label independent of polarization in the cell property editor.
+    pub(crate) fn edit_cell_properties(&mut self, id: usize, edit: CellEdit) -> Result<()> {
+        self.edit_cell_impl(id, edit, false)
+    }
+
+    fn edit_cell_impl(
+        &mut self,
+        id: usize,
+        edit: CellEdit,
+        polarization_label: bool,
+    ) -> Result<()> {
         let cell = self.cell(id)?;
         if edit.clock.is_some_and(|c| c > 3) {
             return Err("clock must be 0–3".into());
@@ -688,9 +702,12 @@ impl Design {
                 candidate.lines[i] = format!("{key}={value}");
             }
         }
-        let label = edit
-            .label
-            .or_else(|| edit.polarization.map(|p| format!("{p:.2}")));
+        let label = if polarization_label {
+            edit.label
+                .or_else(|| edit.polarization.map(|p| format!("{p:.2}")))
+        } else {
+            edit.label
+        };
         if let Some(label) = label {
             let label_start =
                 (range.start..range.end).find(|&i| self.lines[i].trim() == "[TYPE:QCADLabel]");

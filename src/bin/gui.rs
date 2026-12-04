@@ -60,6 +60,37 @@ impl Action {
         }
     }
 }
+struct CellDraft {
+    clock: usize,
+    function: Function,
+    label: String,
+    polarization: f64,
+    set_polarization: bool,
+}
+
+impl Default for CellDraft {
+    fn default() -> Self {
+        Self {
+            clock: 0,
+            function: Function::Normal,
+            label: String::new(),
+            polarization: 0.,
+            set_polarization: false,
+        }
+    }
+}
+
+impl CellDraft {
+    fn placement_properties(&self) -> CellEdit {
+        CellEdit {
+            clock: Some(self.clock),
+            function: Some(self.function),
+            label: Some(self.label.clone()),
+            polarization: self.set_polarization.then_some(self.polarization),
+        }
+    }
+}
+
 struct App {
     drawing: annotations::Drawing,
     file_prompt: Option<files::FilePrompt>,
@@ -92,11 +123,8 @@ struct App {
     layer: usize,
     grids: Vec<Grid>,
     grid_index: usize,
-    draft_clock: usize,
-    draft_function: Function,
-    draft_label: String,
-    draft_polarization: f64,
-    draft_set_polarization: bool,
+    placement: CellDraft,
+    selection_properties: CellDraft,
     show_layers: Vec<bool>,
     job: Option<Job>,
     result: Option<Simulation>,
@@ -144,11 +172,8 @@ impl Default for App {
             layer: 0,
             grids: vec![Grid::new(0., 0., 20.).unwrap()],
             grid_index: 0,
-            draft_clock: 0,
-            draft_function: Function::Normal,
-            draft_label: String::new(),
-            draft_polarization: 0.,
-            draft_set_polarization: false,
+            placement: CellDraft::default(),
+            selection_properties: CellDraft::default(),
             show_layers: vec![true],
             job: None,
             result: None,
@@ -337,27 +362,125 @@ impl App {
             .selected()
             .and_then(|id| self.editor.design().cell(id).ok())
         {
-            self.draft_clock = c.clock;
-            self.draft_function = c.function;
-            self.draft_label = c.label.clone();
-            self.draft_set_polarization = false;
-            self.draft_polarization = (c.dots[0].charge - c.dots[1].charge) / 1.602_176_462e-19;
+            self.selection_properties = CellDraft {
+                clock: c.clock,
+                function: c.function,
+                label: c.label.clone(),
+                polarization: (c.dots[0].charge - c.dots[1].charge) / 1.602_176_462e-19,
+                set_polarization: false,
+            };
         }
     }
-    fn properties(&self) -> CellEdit {
-        CellEdit {
-            clock: Some(self.draft_clock),
-            function: Some(self.draft_function),
-            label: Some(self.draft_label.clone()),
-            polarization: self
-                .draft_set_polarization
-                .then_some(self.draft_polarization),
+    fn cell_properties_panel(&mut self, ui: &mut egui::Ui, has_selection: bool) {
+        let mut draft = if has_selection {
+            std::mem::take(&mut self.selection_properties)
+        } else {
+            std::mem::take(&mut self.placement)
+        };
+        let mut edit = CellEdit::default();
+        let role_picker = egui::ComboBox::from_label("Role")
+            .selected_text(format!("{:?}", draft.function))
+            .show_ui(ui, |ui| {
+                for role in [
+                    Function::Normal,
+                    Function::Input,
+                    Function::Output,
+                    Function::Fixed,
+                ] {
+                    let response =
+                        ui.selectable_value(&mut draft.function, role, format!("{role:?}"));
+                    if role == Function::Fixed {
+                        self.record("role fixed", response.rect);
+                    }
+                    if response.clicked() {
+                        edit.function = Some(role);
+                    }
+                }
+            });
+        self.record("role", role_picker.response.rect);
+        if edit.function.is_some_and(|role| role != Function::Fixed) {
+            draft.set_polarization = false;
         }
-    }
-    fn apply_properties(&mut self) {
-        let edit = self.properties();
-        let r = self.editor.edit_selection(edit);
-        self.command_result(r);
+        ui.horizontal(|ui| {
+            ui.label("Phase");
+            let phase = ui.add(egui::DragValue::new(&mut draft.clock).range(0..=3));
+            self.record(
+                if has_selection {
+                    "phase"
+                } else {
+                    "new cell phase"
+                },
+                phase.rect,
+            );
+            if phase.changed() {
+                edit.clock = Some(draft.clock);
+            }
+        });
+        let label = ui.add(
+            egui::TextEdit::singleline(&mut draft.label).id(egui::Id::new(if has_selection {
+                "cell_label"
+            } else {
+                "placement_label"
+            })),
+        );
+        self.record(
+            if has_selection {
+                "label"
+            } else {
+                "new cell label"
+            },
+            label.rect,
+        );
+        if label.changed() {
+            edit.label = Some(draft.label.clone());
+        }
+        let fixed = if has_selection {
+            self.editor.selection().iter().all(|id| {
+                self.editor
+                    .design()
+                    .cell(*id)
+                    .is_ok_and(|cell| edit.function.unwrap_or(cell.function) == Function::Fixed)
+            })
+        } else {
+            draft.function == Function::Fixed
+        };
+        if !has_selection {
+            ui.add_enabled(
+                fixed,
+                egui::Checkbox::new(&mut draft.set_polarization, "Set serialized polarization"),
+            );
+        }
+        let polarization = ui.add_enabled(
+            fixed && (has_selection || draft.set_polarization),
+            egui::DragValue::new(&mut draft.polarization)
+                .range(-1.0..=1.0)
+                .clamp_existing_to_range(false)
+                .speed(0.01)
+                .prefix("Polarization "),
+        );
+        self.record("polarization", polarization.rect);
+        if polarization.changed() && fixed {
+            edit.polarization = Some(draft.polarization);
+            draft.set_polarization = true;
+        }
+        ui.label("Dots show saved charge, not a simulated state.");
+        if has_selection {
+            self.selection_properties = draft;
+        } else {
+            self.placement = draft;
+        }
+        if has_selection
+            && (edit.function.is_some()
+                || edit.clock.is_some()
+                || edit.label.is_some()
+                || edit.polarization.is_some())
+        {
+            let result = self.editor.edit_selection(edit);
+            if result.is_err() {
+                self.read_properties();
+            }
+            self.command_result(result);
+        }
     }
     fn command_result(&mut self, r: Result<(), String>) {
         match r {
@@ -369,10 +492,13 @@ impl App {
     fn add_at(&mut self, x: f64, y: f64) {
         let r = self.grid().snap(x, y).and_then(|(x, y)| {
             let mut cell = NewCell::at(self.layer, x, y);
-            cell.properties = self.properties();
+            cell.properties = self.placement.placement_properties();
             let id = self.editor.add_cell(cell)?;
             self.editor.select([id])
         });
+        if r.is_ok() {
+            self.read_properties();
+        }
         self.command_result(r);
     }
     fn move_selected(&mut self) {
@@ -689,60 +815,21 @@ impl App {
                             self.delete_selected();
                         }
                     }
-                    let has_selection = self.selected().is_some();
-                    if self.action == Action::Add || has_selection {
+                    if self.selected().is_some() {
                         ui.separator();
-                        ui.heading(if has_selection {
-                            "Edit selection"
-                        } else {
-                            "New cell properties"
-                        });
-                        if self.action == Action::Add && has_selection {
-                            ui.label("These properties also apply to new cells drawn in Add mode.");
-                        }
-                        egui::ComboBox::from_label("Role")
-                            .selected_text(format!("{:?}", self.draft_function))
-                            .show_ui(ui, |ui| {
-                                for role in [
-                                    Function::Normal,
-                                    Function::Input,
-                                    Function::Output,
-                                    Function::Fixed,
-                                ] {
-                                    ui.selectable_value(
-                                        &mut self.draft_function,
-                                        role,
-                                        format!("{role:?}"),
-                                    );
-                                }
+                        ui.heading("Edit selection");
+                        ui.push_id("selected_properties", |ui| {
+                            ui.add_enabled_ui(!busy && !self.editor.is_dragging(), |ui| {
+                                self.cell_properties_panel(ui, true);
                             });
-                        ui.horizontal(|ui| {
-                            ui.label("Phase");
-                            ui.add(egui::DragValue::new(&mut self.draft_clock).range(0..=3));
                         });
-                        let label = ui.add(
-                            egui::TextEdit::singleline(&mut self.draft_label)
-                                .id(egui::Id::new("cell_label")),
-                        );
-                        self.record("label", label.rect);
-                        ui.checkbox(
-                            &mut self.draft_set_polarization,
-                            "Set serialized polarization",
-                        );
-                        ui.add_enabled(
-                            self.draft_set_polarization,
-                            egui::DragValue::new(&mut self.draft_polarization)
-                                .range(-1.0..=1.0)
-                                .speed(0.01),
-                        );
-                        ui.label("Dots show saved charge, not a simulated state.");
-                        if has_selection
-                            && ui
-                                .add_enabled(!busy, egui::Button::new("Apply properties"))
-                                .clicked()
-                        {
-                            self.apply_properties();
-                        }
+                    }
+                    if self.action == Action::Add {
+                        ui.separator();
+                        ui.heading("New cell properties");
+                        ui.push_id("placement_properties", |ui| {
+                            self.cell_properties_panel(ui, false)
+                        });
                     }
                     ui.separator();
                     let heading = ui.heading("Simulation");

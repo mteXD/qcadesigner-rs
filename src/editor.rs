@@ -205,7 +205,7 @@ impl Editor {
         let ids: Vec<_> = self.selection().iter().copied().collect();
         self.transaction(|d| {
             for id in ids {
-                d.edit_cell(id, edit.clone())?;
+                d.edit_cell_properties(id, edit.clone())?;
             }
             Ok(())
         })

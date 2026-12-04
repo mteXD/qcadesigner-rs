@@ -368,7 +368,7 @@ impl App {
                 }
             }
             if let Some(stroke) = self.paint_stroke.take() {
-                let properties = self.properties();
+                let properties = self.placement.placement_properties();
                 let layer = self.layer;
                 let result = self
                     .editor
@@ -380,6 +380,7 @@ impl App {
                     .and_then(|ids| {
                         if !ids.is_empty() {
                             self.editor.select(ids)?;
+                            self.read_properties();
                         }
                         Ok(())
                     });
