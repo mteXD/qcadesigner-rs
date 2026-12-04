@@ -14,7 +14,7 @@ The Rust baseline is mteXD/qcadesigner-rs master at `9c738029b9cba82fb3b93f2b01e
 | GUI | Rust egui implementation | Drawing, placement, selection, editing, bistable worker and graph |
 | Coherence, energy | coherence_vector.c/.h, coherence_vector_energy.c/.h | Missing at baseline |
 | Legacy vectors/buses | vector_table.c, design.c | ID-based explicit CSV at baseline. No native vector-table or exhaustive bus support |
-| print.rs, print/ | print.c, print_properties_dialog.c, objects/QCADPrintDialog.c, objects/QCADSubstrate.c, objects/QCADRuler.c | Print-ready HTML and native PostScript added on the review branch |
+| print.rs, print/, bin/qca/printer.rs | print.c, print_util.c, print_properties_dialog.c, objects/QCADPrintDialog.c, objects/QCADSubstrate.c, objects/QCADRuler.c | Print-ready HTML, native PostScript and Linux CLI queue submission added on the review branch |
 
 Independent truth checks are necessary even for exact C agreement. The checked-in historical demux rejects row D=1, S=0 at the documented hold phase. Keep the failing functional case and the passing waveform regression separately.
 
@@ -137,4 +137,10 @@ The CLI regression checks deterministic output, shared tile count, page size, la
 
 PostScript text uses Helvetica with Latin-1 encoding and replaces unsupported characters with `?`. The GUI offers both formats in **File → Print-ready page** and defaults to HTML. The format choice updates the filename suffix, and the dialog checks the actual destination before allowing an overwrite. Both formats receive the full dialog layout options. The GUI regression covers suffix changes, format mismatch, extension completion, overwrite confirmation and fixed-scale pagination with a custom margin. Ghostscript rendered the five-sheet A4 export produced by the GUI test, with A on the first sheet and Y on the last.
 
-Native print command integration and platform printer checks remain open.
+### Linux CLI queue submission
+
+The C dialog defaults its editable printer command to `lpr`. The pinned `print_util.c` opens that string with `popen`, writes the same PostScript stream used for file export, and discards the close status. Rust keeps file export as the default and offers an explicit Linux CLI queue target. It generates the full PostScript document before starting the fixed `/usr/bin/lp` executable. Queue name and copy count are validated and passed as individual arguments. The document is sent on standard input, and Rust checks the write and exit status. `lp` supplies its own job ID and diagnostics. [CUPS lp manual](https://openprinting.github.io/cups/doc/man-lp.html)
+
+The hermetic test exercises the CLI command handler and transport with an injected local executable. It compares the received document byte for byte with export, checks the argument list and default copy count, confirms invalid requests stop before transport, and covers process startup, partial input and nonzero exit failures. Development and verification did not contact a print service or submit a real job.
+
+GUI printer submission and non-Linux submission remain open. Real-system checks still need to cover CUPS queue authorization, PostScript filter compatibility, and physical paper selection and scale.

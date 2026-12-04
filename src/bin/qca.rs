@@ -12,6 +12,8 @@ use std::{
 };
 #[path = "qca/edit.rs"]
 mod edit;
+#[path = "qca/printer.rs"]
+mod printer;
 const HELP: &str = r#"QCADesigner-RS experimental CLI
 qca new --output empty.qca
 qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|rename-layer|remove-empty-layer|add-bus|remove-bus --output NEW.qca
@@ -23,6 +25,7 @@ qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|rename-lay
 qca graph-csv GRAPH --output traces.csv
 qca inspect CIRCUIT.qca [--annotations true | --layers true]
 qca print CIRCUIT.qca --output PAGE.html [--landscape true --monochrome true --letter true]
+  On Linux, --printer QUEUE [--copies N] submits PostScript instead of writing a file.
   --format html|postscript selects the output format (default html).
   --paper NAME selects Letter, Legal, Ledger, 10x14, 11x17, A0–A10, or B0–B6 (default A4).
   --paper-size WIDTHxHEIGHT sets custom dimensions before landscape rotation.
@@ -130,8 +133,10 @@ fn simulation_output_paths(m: &BTreeMap<String, String>) -> Result<()> {
     Ok(())
 }
 
-fn run() -> Result<()> {
-    let a: Vec<_> = env::args().skip(1).collect();
+fn run(
+    a: &[String],
+    submit_print: impl FnOnce(printer::Job<'_>, &[u8]) -> Result<()>,
+) -> Result<()> {
     if a.is_empty() || a[0] == "--help" || a[0] == "help" {
         println!("{HELP}");
         return Ok(());
@@ -167,6 +172,8 @@ fn run() -> Result<()> {
         if m.keys().any(|k| {
             ![
                 "output",
+                "printer",
+                "copies",
                 "format",
                 "landscape",
                 "monochrome",
@@ -184,6 +191,25 @@ fn run() -> Result<()> {
             .contains(&k.as_str())
         }) {
             return Err("unknown print option".into());
+        }
+        let job = if let Some(queue) = m.get("printer") {
+            if m.contains_key("output") {
+                return Err("choose either --printer or --output".into());
+            }
+            let copies = parse(&m, "copies", std::num::NonZeroU16::MIN)?;
+            Some(printer::Job::new(queue, copies)?)
+        } else {
+            if m.contains_key("copies") {
+                return Err("--copies requires --printer".into());
+            }
+            None
+        };
+        let format = m
+            .get("format")
+            .map(String::as_str)
+            .unwrap_or(if job.is_some() { "postscript" } else { "html" });
+        if job.is_some() && !matches!(format, "postscript" | "ps") {
+            return Err("--printer requires PostScript output".into());
         }
         use qcadesigner_rs::print::{
             InputUnit, Margins, PageOrder, PaperPreset, TileSizing, Tiles,
@@ -300,12 +326,15 @@ fn run() -> Result<()> {
             .and_then(|s| s.to_str())
             .unwrap_or("QCA design");
         let mut page = Vec::new();
-        match m.get("format").map(String::as_str).unwrap_or("html") {
+        match format {
             "html" => qcadesigner_rs::print::write_html(&d, title, options, &mut page)?,
             "postscript" | "ps" => {
                 qcadesigner_rs::print::write_postscript(&d, title, options, &mut page)?
             }
             _ => return Err("expected --format html or postscript for print export".into()),
+        }
+        if let Some(job) = job {
+            return submit_print(job, &page);
         }
         return fs::OpenOptions::new()
             .write(true)
@@ -663,7 +692,8 @@ fn run() -> Result<()> {
     Ok(())
 }
 fn main() {
-    if let Err(e) = run() {
+    let args: Vec<_> = env::args().skip(1).collect();
+    if let Err(e) = run(&args, |job, document| job.submit(document)) {
         eprintln!("Error: {e}");
         let _ = io::Write::flush(&mut io::stderr());
         std::process::exit(1);

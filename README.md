@@ -179,3 +179,5 @@ qca print DESIGN.qca --format postscript --pages 2x1 --output DESIGN.ps
 ```
 
 PostScript uses a Latin-1 font and substitutes `?` for unsupported glyphs. HTML remains the default and supports Unicode labels.
+
+On Linux, choose an existing CUPS queue with `--printer QUEUE` to submit PostScript through `/usr/bin/lp`. Use `--output` for file export, or `--printer` for submission. The queue name starts with an ASCII letter or digit and can also contain dots, underscores, and hyphens. `--copies N` is optional and defaults to one. An accepted submission means the queue has received the job. [CUPS lp manual](https://openprinting.github.io/cups/doc/man-lp.html)
