@@ -12,8 +12,9 @@ use std::{
 };
 #[path = "qca/edit.rs"]
 mod edit;
-#[path = "qca/printer.rs"]
-mod printer;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "qca/printer_tests.rs"]
+mod printer_tests;
 const HELP: &str = r#"QCADesigner-RS experimental CLI
 qca new --output empty.qca
 qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|rename-layer|remove-empty-layer|add-bus|remove-bus --output NEW.qca
@@ -135,7 +136,7 @@ fn simulation_output_paths(m: &BTreeMap<String, String>) -> Result<()> {
 
 fn run(
     a: &[String],
-    submit_print: impl FnOnce(printer::Job<'_>, &[u8]) -> Result<()>,
+    submit_print: impl FnOnce(qcadesigner_rs::print::PrinterJob, &[u8]) -> Result<()>,
 ) -> Result<()> {
     if a.is_empty() || a[0] == "--help" || a[0] == "help" {
         println!("{HELP}");
@@ -197,7 +198,7 @@ fn run(
                 return Err("choose either --printer or --output".into());
             }
             let copies = parse(&m, "copies", std::num::NonZeroU16::MIN)?;
-            Some(printer::Job::new(queue, copies)?)
+            Some(qcadesigner_rs::print::PrinterJob::new(queue, copies)?)
         } else {
             if m.contains_key("copies") {
                 return Err("--copies requires --printer".into());

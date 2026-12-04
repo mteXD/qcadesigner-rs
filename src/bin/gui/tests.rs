@@ -975,6 +975,118 @@ fn print_dialog_checks_extension_and_confirms_the_actual_output_path() {
     std::fs::remove_file(html).unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn print_dialog_submits_only_an_explicit_valid_queue_and_reports_the_result() {
+    use qcadesigner_rs::print::{self, Margins, Options, PageOrder, TileSizing, Tiles};
+    use std::time::{Duration, Instant};
+
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    let mut design = Design::parse(include_str!("../../../tests/reference/wire.qca")).unwrap();
+    design.move_cell(4, 540., 0.).unwrap();
+    let mut expected = Vec::new();
+    print::write_postscript(
+        &design,
+        "QCA design",
+        Options {
+            tiles: Some(Tiles {
+                sizing: TileSizing::Fixed { mm_per_nm: 1. },
+                center: true,
+                order: PageOrder::Across,
+            }),
+            margins: Margins {
+                left: 60.,
+                ..Margins::default()
+            },
+            ..Options::default()
+        },
+        &mut expected,
+    )
+    .unwrap();
+    app.replace_document(design, None);
+    let (submit, received) = mpsc::channel();
+    let (release, pending) = mpsc::channel();
+    let pending = std::sync::Mutex::new(pending);
+    app.print_transport = Some(Arc::new(move |job, postscript| {
+        submit
+            .send((job.queue().to_owned(), postscript.to_vec()))
+            .unwrap();
+        if job.queue() == "Rejected" {
+            Err("fake queue rejected the job".into())
+        } else {
+            pending
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .map_err(|error| error.to_string())
+        }
+    }));
+
+    let export =
+        std::env::temp_dir().join(format!("qca-queue-fallback-{}.html", std::process::id()));
+    for queue in ["Rejected", "Lab_A4"] {
+        app.prompt_file(FileAction::Print);
+        frame(&mut app, &ctx, vec![], false);
+        frame(&mut app, &ctx, vec![], false);
+        set_file_dialog_path(&mut app, &ctx, &export);
+        let printer = app.layout["file print printer"].center();
+        click(&mut app, &ctx, printer);
+        set_file_dialog_text(&mut app, &ctx, "file print queue", "queue;invalid".into());
+        let action = app.layout["file submit"].center();
+        click(&mut app, &ctx, action);
+        assert!(app.file_prompt.is_some());
+        assert!(received.try_recv().is_err());
+
+        set_file_dialog_text(&mut app, &ctx, "file print queue", queue.into());
+        let tile = app.layout["file tile"].center();
+        click(&mut app, &ctx, tile);
+        let scale = app.layout["file fixed scale"].center();
+        click(&mut app, &ctx, scale);
+        let margin = app.layout["file margin left"].center();
+        click(&mut app, &ctx, margin);
+        frame(&mut app, &ctx, vec![egui::Event::Text("60".into())], false);
+        frame(&mut app, &ctx, vec![key(Key::Enter)], false);
+        assert!(received.try_recv().is_err());
+
+        let action = app.layout["file submit"].center();
+        click(&mut app, &ctx, action);
+        let (destination, document) = received.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(destination, queue);
+        assert_eq!(document, expected);
+        if queue == "Lab_A4" {
+            assert_eq!(app.status, "Submitting PostScript to Lab_A4");
+            app.prompt_file(FileAction::Print);
+            frame(&mut app, &ctx, vec![], false);
+            frame(&mut app, &ctx, vec![], false);
+            let printer = app.layout["file print printer"].center();
+            click(&mut app, &ctx, printer);
+            set_file_dialog_text(&mut app, &ctx, "file print queue", queue.into());
+            let action = app.layout["file submit"].center();
+            click(&mut app, &ctx, action);
+            assert!(app.file_prompt.is_some());
+            assert!(received.try_recv().is_err());
+            release.send(()).unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while app.pending_print.is_some() && Instant::now() < deadline {
+            frame(&mut app, &ctx, vec![], false);
+            thread::yield_now();
+        }
+        assert!(app.pending_print.is_none());
+        assert!(!export.exists());
+        assert!(received.try_recv().is_err());
+        if queue == "Rejected" {
+            assert_eq!(
+                app.status,
+                "Print submission to Rejected failed: fake queue rejected the job"
+            );
+        } else {
+            assert_eq!(app.status, "PostScript submitted to Lab_A4");
+        }
+    }
+}
+
 fn print_dialog_export(
     fixed: bool,
     left_margin: Option<&str>,
@@ -1044,7 +1156,11 @@ fn print_dialog_export(
 }
 
 fn set_file_dialog_path(app: &mut App, ctx: &egui::Context, path: &std::path::Path) {
-    let entry = app.layout["file path"].center();
+    set_file_dialog_text(app, ctx, "file path", path.to_string_lossy().into_owned());
+}
+
+fn set_file_dialog_text(app: &mut App, ctx: &egui::Context, field: &str, value: String) {
+    let entry = app.layout[field].center();
     click(app, ctx, entry);
     frame(
         app,
@@ -1061,7 +1177,7 @@ fn set_file_dialog_path(app: &mut App, ctx: &egui::Context, path: &std::path::Pa
                     ..Default::default()
                 },
             },
-            egui::Event::Text(path.to_string_lossy().into_owned()),
+            egui::Event::Text(value),
         ],
         true,
     );

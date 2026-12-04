@@ -199,4 +199,4 @@ The [native PostScript checkpoint](PORTING.md#native-postscript) adds CLI and GU
 
 The [paper preset checkpoint](PORTING.md#paper-presets-and-input-units) adds all 23 named sizes from the C dialog and accepts millimeters, centimeters, inches and points for custom dimensions and margins.
 
-The [Linux queue checkpoint](PORTING.md#linux-cli-queue-submission) adds explicit CLI submission through CUPS `lp`, verified with an isolated fake executable. System queue, filter and printer acceptance remain open.
+The [Linux queue checkpoints](PORTING.md#linux-cli-queue-submission) add explicit CLI and GUI submission through CUPS `lp`. The transport and GUI tests use isolated fakes. System queue authorization, filter compatibility and physical printing remain open.

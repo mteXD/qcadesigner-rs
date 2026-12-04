@@ -1,5 +1,5 @@
 use super::*;
-use qcadesigner_rs::print::{self, InputUnit, Options, PaperPreset};
+use qcadesigner_rs::print::{self, InputUnit, Options, PaperPreset, PrinterJob};
 use std::{fs, io::BufWriter, path::Path};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -102,7 +102,23 @@ pub(super) struct FilePrompt {
     print: Options,
     print_format: PrintFormat,
     print_unit: InputUnit,
+    print_to_queue: bool,
+    print_queue: String,
 }
+
+enum Destination {
+    File(PathBuf),
+    Printer(PrinterJob),
+}
+
+pub(super) struct PendingPrint {
+    queue: String,
+    result: mpsc::Receiver<Result<(), String>>,
+}
+
+#[cfg(test)]
+pub(super) type PrintTransport = Arc<dyn Fn(PrinterJob, &[u8]) -> Result<(), String> + Send + Sync>;
+
 impl App {
     pub(super) fn prompt_file(&mut self, action: FileAction) {
         let path = match action {
@@ -122,6 +138,8 @@ impl App {
             print: Options::default(),
             print_format: PrintFormat::default(),
             print_unit: InputUnit::default(),
+            print_to_queue: false,
+            print_queue: String::new(),
         });
     }
     pub(super) fn file_dialog(&mut self, ctx: &egui::Context) {
@@ -136,7 +154,30 @@ impl App {
                 FileAction::Open | FileAction::New | FileAction::Close
             );
             let discard = changing && self.editor.is_dirty();
-            if prompt.action == FileAction::Print {
+            let printing = prompt.action == FileAction::Print;
+            if printing && cfg!(target_os = "linux") {
+                let was_to_queue = prompt.print_to_queue;
+                ui.horizontal(|ui| {
+                    ui.label("Destination");
+                    ui.selectable_value(&mut prompt.print_to_queue, false, "File");
+                    let printer = ui.selectable_value(&mut prompt.print_to_queue, true, "Printer");
+                    self.record("file print printer", printer.rect);
+                });
+                if prompt.print_to_queue != was_to_queue {
+                    prompt.confirmed = false;
+                    prompt.error = None;
+                }
+                if prompt.print_to_queue {
+                    ui.label("Printer queue (PostScript)");
+                    let queue = ui.text_edit_singleline(&mut prompt.print_queue);
+                    self.record("file print queue", queue.rect);
+                    if queue.changed() {
+                        prompt.error = None;
+                    }
+                }
+            }
+            let to_queue = printing && prompt.print_to_queue;
+            if printing && !to_queue {
                 let previous = prompt.print_format;
                 ui.horizontal(|ui| {
                     ui.label("Format");
@@ -160,7 +201,7 @@ impl App {
                     prompt.error = None;
                 }
             }
-            if prompt.action.file() {
+            if prompt.action.file() && !to_queue {
                 ui.label("Path");
                 let entry = ui.text_edit_singleline(&mut prompt.path);
                 self.record("file path", entry.rect);
@@ -363,14 +404,19 @@ impl App {
                 }
             }
             let path = PathBuf::from(prompt.path.trim());
-            let destination = if prompt.action == FileAction::Print && !path.as_os_str().is_empty()
-            {
-                prompt.print_format.destination(&path)
+            let destination = if to_queue {
+                PrinterJob::new(&prompt.print_queue, std::num::NonZeroU16::MIN)
+                    .map(Destination::Printer)
             } else {
-                Ok(path.clone())
+                let output = if printing && !path.as_os_str().is_empty() {
+                    prompt.print_format.destination(&path)
+                } else {
+                    Ok(path.clone())
+                };
+                output.map(Destination::File)
             };
-            let overwrite =
-                prompt.action.writing() && destination.as_ref().is_ok_and(|path| path.exists());
+            let overwrite = prompt.action.writing()
+                && matches!(&destination, Ok(Destination::File(path)) if path.exists());
             if discard {
                 let check = ui.checkbox(&mut prompt.confirmed, "Discard unsaved circuit changes");
                 self.record("file discard", check.rect);
@@ -383,7 +429,7 @@ impl App {
                 (Err(error), _) | (_, Some(error)) => {
                     ui.colored_label(Color32::LIGHT_RED, error);
                 }
-                (Ok(destination), None) if *destination != path => {
+                (Ok(Destination::File(destination)), None) if *destination != path => {
                     ui.label(format!("Output file: {}", destination.display()));
                 }
                 _ => {}
@@ -394,19 +440,33 @@ impl App {
                 if cancel.clicked() {
                     finish = true;
                 }
-                let allow = (!discard && !overwrite || prompt.confirmed)
-                    && destination
-                        .as_ref()
-                        .is_ok_and(|path| !prompt.action.file() || !path.as_os_str().is_empty());
-                let label = if prompt.action == FileAction::Print {
+                let allow = match &destination {
+                    Ok(Destination::Printer(_)) => self.pending_print.is_none(),
+                    Ok(Destination::File(path)) => {
+                        (!discard && !overwrite || prompt.confirmed)
+                            && (!prompt.action.file() || !path.as_os_str().is_empty())
+                    }
+                    Err(_) => false,
+                };
+                let label = if to_queue {
+                    if self.pending_print.is_some() {
+                        "Submission in progress".into()
+                    } else {
+                        "Submit to printer".into()
+                    }
+                } else if printing {
                     format!("Export {}", prompt.print_format.name())
                 } else {
                     prompt.action.title().into()
                 };
                 let submit = ui.add_enabled(allow, egui::Button::new(label));
                 self.record("file submit", submit.rect);
-                if let (true, Ok(path)) = (submit.clicked(), destination) {
-                    match self.perform_file(&prompt, &path) {
+                if let (true, Ok(destination)) = (submit.clicked(), destination) {
+                    let result = match destination {
+                        Destination::Printer(job) => self.submit_print(ctx, job, &prompt.print),
+                        Destination::File(path) => self.perform_file(&prompt, &path),
+                    };
+                    match result {
                         Ok(()) => {
                             if prompt.action == FileAction::Close {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -422,6 +482,67 @@ impl App {
             self.file_prompt = Some(prompt);
         }
     }
+    fn submit_print(
+        &mut self,
+        ctx: &egui::Context,
+        job: PrinterJob,
+        options: &Options,
+    ) -> Result<(), String> {
+        let mut document = Vec::new();
+        print::write_postscript(
+            self.editor.design(),
+            self.print_title(),
+            options.clone(),
+            &mut document,
+        )?;
+        #[cfg(test)]
+        let transport = self
+            .print_transport
+            .clone()
+            .ok_or("Test print transport is missing")?;
+        let queue = job.queue().to_owned();
+        let (send, result) = mpsc::channel();
+        let ctx = ctx.clone();
+        thread::Builder::new()
+            .name("printer submission".into())
+            .spawn(move || {
+                #[cfg(not(test))]
+                let outcome = job.submit(&document);
+                #[cfg(test)]
+                let outcome = transport(job, &document);
+                let _ = send.send(outcome);
+                ctx.request_repaint();
+            })
+            .map_err(|error| format!("Cannot start printer submission: {error}"))?;
+        self.status = format!("Submitting PostScript to {queue}");
+        self.pending_print = Some(PendingPrint { queue, result });
+        Ok(())
+    }
+
+    pub(super) fn poll_print(&mut self) {
+        let Some(pending) = &self.pending_print else {
+            return;
+        };
+        let queue = &pending.queue;
+        self.status = match pending.result.try_recv() {
+            Ok(Ok(())) => format!("PostScript submitted to {queue}"),
+            Ok(Err(error)) => format!("Print submission to {queue} failed: {error}"),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                format!("Print submission status unavailable for {queue}")
+            }
+            Err(mpsc::TryRecvError::Empty) => return,
+        };
+        self.pending_print = None;
+    }
+
+    fn print_title(&self) -> &str {
+        self.path
+            .as_deref()
+            .and_then(Path::file_name)
+            .and_then(|s| s.to_str())
+            .unwrap_or("QCA design")
+    }
+
     fn perform_file(&mut self, prompt: &FilePrompt, path: &Path) -> Result<(), String> {
         let overwrite = prompt.confirmed;
         match prompt.action {
@@ -445,12 +566,7 @@ impl App {
                 self.status = format!("Saved {}", path.display());
             }
             FileAction::Print => {
-                let title = self
-                    .path
-                    .as_deref()
-                    .and_then(Path::file_name)
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("QCA design");
+                let title = self.print_title();
                 let mut bytes = Vec::new();
                 let options = prompt.print.clone();
                 let design = self.editor.design();

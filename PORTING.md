@@ -14,7 +14,7 @@ The Rust baseline is mteXD/qcadesigner-rs master at `9c738029b9cba82fb3b93f2b01e
 | GUI | Rust egui implementation | Drawing, placement, selection, editing, bistable worker and graph |
 | Coherence, energy | coherence_vector.c/.h, coherence_vector_energy.c/.h | Missing at baseline |
 | Legacy vectors/buses | vector_table.c, design.c | ID-based explicit CSV at baseline. No native vector-table or exhaustive bus support |
-| print.rs, print/, bin/qca/printer.rs | print.c, print_util.c, print_properties_dialog.c, objects/QCADPrintDialog.c, objects/QCADSubstrate.c, objects/QCADRuler.c | Print-ready HTML, native PostScript and Linux CLI queue submission added on the review branch |
+| print.rs, print/ | print.c, print_util.c, print_properties_dialog.c, objects/QCADPrintDialog.c, objects/QCADSubstrate.c, objects/QCADRuler.c | Print-ready HTML, native PostScript and Linux queue submission added on the review branch |
 
 Independent truth checks are necessary even for exact C agreement. The checked-in historical demux rejects row D=1, S=0 at the documented hold phase. Keep the failing functional case and the passing waveform regression separately.
 
@@ -143,4 +143,10 @@ The C dialog defaults its editable printer command to `lpr`. The pinned `print_u
 
 The hermetic test exercises the CLI command handler and transport with an injected local executable. It compares the received document byte for byte with export, checks the argument list and default copy count, confirms invalid requests stop before transport, and covers process startup, partial input and nonzero exit failures. Development and verification did not contact a print service or submit a real job.
 
-GUI printer submission and non-Linux submission remain open. Real-system checks still need to cover CUPS queue authorization, PostScript filter compatibility, and physical paper selection and scale.
+### Linux GUI queue submission
+
+The GUI defaults to file export. Choosing a printer destination and clicking **Submit to printer** sends one copy to the named queue. A worker uses the same validated transport and PostScript layout as the CLI. The status bar reports a pending submission, queue acceptance, or failure with the CUPS diagnostic when available. The dialog blocks a second submission while the first is pending.
+
+The egui regression uses a fake transport to exercise the explicit action, invalid names, the pending guard, shared layout, both outcomes, and the absence of a fallback file. A separate transport regression uses an isolated executable to check the arguments, bytes, and failure diagnostics. Development and verification did not contact a queue, printer, or print service.
+
+GUI copy count, queue selection from discovered names, and non-Linux submission remain possible Rust extensions. Real-system checks still need to cover CUPS queue authorization, PostScript filter compatibility, and physical paper selection and scale.

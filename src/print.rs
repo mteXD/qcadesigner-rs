@@ -9,10 +9,12 @@ const COLORS: [&str; 4] = ["#226449", "#70349a", "#235a9d", "#373737"];
 
 mod paper;
 mod postscript;
+mod printer;
 mod svg;
 
 pub use paper::{InputUnit, PaperPreset};
 pub use postscript::write_postscript;
+pub use printer::PrinterJob;
 pub use svg::write_html;
 
 const TITLE_BAND_MM: f64 = 12.;

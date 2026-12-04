@@ -66,6 +66,9 @@ impl Action {
 struct App {
     drawing: annotations::Drawing,
     file_prompt: Option<files::FilePrompt>,
+    pending_print: Option<files::PendingPrint>,
+    #[cfg(test)]
+    print_transport: Option<files::PrintTransport>,
     allow_close: bool,
     clip: Option<qcadesigner_rs::legacy::Clipboard>,
     group_name: String,
@@ -114,6 +117,9 @@ impl Default for App {
             clip: None,
             drawing: Default::default(),
             file_prompt: None,
+            pending_print: None,
+            #[cfg(test)]
+            print_transport: None,
             allow_close: false,
             group_name: String::new(),
             graph: None,
@@ -469,6 +475,7 @@ impl App {
         // egui 0.31.1 calls gui_zoom at end_pass; disable it before that hook.
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         self.poll(ctx);
+        self.poll_print();
         self.graph_window(ctx);
         self.drawing_window(ctx);
         let busy = self.job.is_some();
