@@ -180,6 +180,23 @@ impl Editor {
     pub fn add_cell(&mut self, cell: NewCell) -> Result<usize> {
         self.transaction(|d| d.add_cell(cell))
     }
+    /// Paint one undoable stroke, skipping occupied sites on its destination layer.
+    pub fn paint_cells(&mut self, cells: impl IntoIterator<Item = NewCell>) -> Result<Vec<usize>> {
+        self.transaction(|design| {
+            let mut ids = Vec::new();
+            for new in cells {
+                if design.cells.iter().any(|cell| {
+                    cell.layer == new.layer
+                        && (cell.x - new.x).abs() < (cell.width + new.width) / 2.
+                        && (cell.y - new.y).abs() < (cell.height + new.height) / 2.
+                }) {
+                    continue;
+                }
+                ids.push(design.add_cell(new)?);
+            }
+            Ok(ids)
+        })
+    }
     pub fn delete_selection(&mut self) -> Result<()> {
         let ids: Vec<_> = self.selection().iter().copied().collect();
         self.transaction(|d| d.delete_cells(&ids))

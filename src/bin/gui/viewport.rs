@@ -31,7 +31,41 @@ impl Camera {
 
 use super::{presentation, Action, App};
 use eframe::egui::{self, Color32, Key, PointerButton, Stroke};
-use qcadesigner_rs::editor::Tool;
+use qcadesigner_rs::{
+    editor::Grid,
+    legacy::{Cell, NewCell},
+};
+
+const MAX_STROKE_CELLS: usize = 256;
+
+pub(super) struct PaintStroke {
+    last: Pos2,
+    sites: Vec<(f64, f64)>,
+}
+
+impl PaintStroke {
+    fn extend(&mut self, camera: &Camera, grid: Grid, viewport: Rect, pos: Pos2) {
+        let pos = pos.clamp(viewport.min, viewport.max);
+        let (x0, y0) = camera.world(viewport, self.last);
+        let (x1, y1) = camera.world(viewport, pos);
+        let (Ok((x0, y0)), Ok((x1, y1))) = (grid.snap(x0, y0), grid.snap(x1, y1)) else {
+            return;
+        };
+        let steps = (((x1 - x0).abs().max((y1 - y0).abs()) / grid.spacing).round() as usize).max(1);
+        for step in 0..=steps.min(MAX_STROKE_CELLS) {
+            if self.sites.len() >= MAX_STROKE_CELLS {
+                break;
+            }
+            let t = step as f64 / steps as f64;
+            if let Ok(site) = grid.snap(x0 + t * (x1 - x0), y0 + t * (y1 - y0)) {
+                if !self.sites.contains(&site) {
+                    self.sites.push(site);
+                }
+            }
+        }
+        self.last = pos;
+    }
+}
 
 impl App {
     pub(super) fn fit_view(&mut self, rect: Rect, selected_only: bool) {
@@ -72,6 +106,12 @@ impl App {
     fn visible(&self, layer: usize) -> bool {
         self.show_layers.get(layer).copied().unwrap_or(true)
     }
+    fn cell_rect(&self, viewport: Rect, cell: &Cell) -> Rect {
+        Rect::from_center_size(
+            self.camera.screen(viewport, cell.x, cell.y),
+            Vec2::new(cell.width as f32, cell.height as f32) * self.camera.zoom,
+        )
+    }
     fn hit(&self, r: Rect, pos: Pos2) -> Option<usize> {
         self.editor
             .preview_design()
@@ -79,13 +119,7 @@ impl App {
             .iter()
             .rev()
             .filter(|c| self.visible(c.layer))
-            .find(|c| {
-                Rect::from_center_size(
-                    self.camera.screen(r, c.x, c.y),
-                    Vec2::new(c.width as f32, c.height as f32) * self.camera.zoom,
-                )
-                .contains(pos)
-            })
+            .find(|c| self.cell_rect(r, c).contains(pos))
             .map(|c| c.id)
     }
     fn select_at(&mut self, r: Rect, pos: Pos2, additive: bool) {
@@ -113,9 +147,11 @@ impl App {
             self.fit_view(r, false);
             self.fit = false;
         }
-        let keyboard = !ui.ctx().wants_keyboard_input();
+        let keyboard = !ui.ctx().wants_keyboard_input() && self.file_prompt.is_none();
         let escape = ui.input(|i| i.key_pressed(Key::Escape));
         if escape {
+            let box_selecting = self.box_origin.take().is_some();
+            let placing = self.paint_stroke.take().is_some();
             if self.drawing.picking {
                 self.drawing.picking = false;
                 self.drawing.first_corner = None;
@@ -123,7 +159,7 @@ impl App {
             } else if self.editor.is_dragging() {
                 self.editor.cancel_drag();
                 self.drag_origin = None;
-            } else if keyboard {
+            } else if keyboard && !box_selecting && !placing {
                 let _ = self.editor.select([]);
             }
         }
@@ -222,17 +258,12 @@ impl App {
                             self.add_at(x, y);
                         }
                     } else {
-                        match self.editor.tool() {
-                            Tool::Place => {
+                        match self.action {
+                            Action::Add => {
                                 let (x, y) = self.camera.world(r, pos);
                                 self.add_at(x, y);
                             }
-                            Tool::Delete => {
-                                self.select_at(r, pos, false);
-                                self.delete_selected();
-                            }
-                            Tool::Select => self.select_at(r, pos, shift),
-                            Tool::Pan => {}
+                            Action::Select => self.select_at(r, pos, shift),
                         }
                     }
                 }
@@ -240,17 +271,63 @@ impl App {
         } else {
             self.pan_previous = None;
         }
+        let can_edit = self.job.is_none() && self.file_prompt.is_none() && !self.drawing.picking;
+        if can_edit
+            && keyboard
+            && ui.input(|i| i.key_pressed(Key::Delete))
+            && !self.editor.is_dragging()
+            && self.box_origin.is_none()
+            && self.paint_stroke.is_none()
+            && !self.editor.selection().is_empty()
+        {
+            self.delete_selected();
+        }
+        if can_edit
+            && !self.editor.is_dragging()
+            && self.box_origin.is_none()
+            && self.paint_stroke.is_none()
+        {
+            if response.clicked_by(PointerButton::Secondary) {
+                if let Some(pos) = ptr {
+                    if self
+                        .hit(r, pos)
+                        .is_none_or(|id| !self.editor.selection().contains(&id))
+                    {
+                        self.select_at(r, pos, false);
+                    }
+                }
+            }
+            response.context_menu(|ui| {
+                let delete = ui.add_enabled(
+                    !self.editor.selection().is_empty(),
+                    egui::Button::new("Delete selection"),
+                );
+                self.record("viewport context delete", delete.rect);
+                if delete.clicked() {
+                    self.delete_selected();
+                    ui.close_menu();
+                }
+            });
+        }
+        if !can_edit || space {
+            self.box_origin = None;
+            self.paint_stroke = None;
+        }
         // Drag initiation uses the press origin, not the threshold-crossing pointer.
         if response.drag_started_by(PointerButton::Primary)
             && !space
             && keyboard
             && !escape
-            && self.job.is_none()
-            && !self.drawing.picking
-            && self.action == Action::Select
+            && can_edit
         {
             if let Some(origin) = ui.input(|i| i.pointer.press_origin()) {
-                if let Some(id) = self.hit(r, origin) {
+                self.previous_primary_empty = None;
+                if self.action == Action::Add {
+                    self.paint_stroke = Some(PaintStroke {
+                        last: origin,
+                        sites: Vec::new(),
+                    });
+                } else if let Some(id) = self.hit(r, origin) {
                     if !self.editor.selection().contains(&id) {
                         self.select_at(r, origin, shift);
                     }
@@ -258,7 +335,55 @@ impl App {
                         Ok(()) => self.drag_origin = Some(origin),
                         Err(e) => self.status = e,
                     }
+                } else {
+                    self.box_origin = Some((origin, shift));
                 }
+            }
+        }
+        let grid = self.grid();
+        if let (Some(stroke), Some(pos)) = (&mut self.paint_stroke, ptr) {
+            stroke.extend(&self.camera, grid, r, pos);
+        }
+        if response.drag_stopped_by(PointerButton::Primary) {
+            if let Some((origin, additive)) = self.box_origin.take() {
+                if let Some(pos) = ptr {
+                    let area = Rect::from_two_pos(origin, pos.clamp(r.min, r.max));
+                    let mut ids = if additive {
+                        self.editor.selection().clone()
+                    } else {
+                        Default::default()
+                    };
+                    ids.extend(
+                        self.editor
+                            .design()
+                            .cells
+                            .iter()
+                            .filter(|cell| {
+                                self.visible(cell.layer) && area.intersects(self.cell_rect(r, cell))
+                            })
+                            .map(|cell| cell.id),
+                    );
+                    let _ = self.editor.select(ids);
+                    self.read_properties();
+                }
+            }
+            if let Some(stroke) = self.paint_stroke.take() {
+                let properties = self.properties();
+                let layer = self.layer;
+                let result = self
+                    .editor
+                    .paint_cells(stroke.sites.into_iter().map(|(x, y)| {
+                        let mut cell = NewCell::at(layer, x, y);
+                        cell.properties = properties.clone();
+                        cell
+                    }))
+                    .and_then(|ids| {
+                        if !ids.is_empty() {
+                            self.editor.select(ids)?;
+                        }
+                        Ok(())
+                    });
+                self.command_result(result);
             }
         }
         if self.editor.is_dragging() && !escape {
@@ -285,7 +410,6 @@ impl App {
         }
         let p = ui.painter_at(r);
         p.rect_filled(r, 0., Color32::from_rgb(20, 24, 29));
-        let grid = self.grid();
         let spacing = grid.spacing as f32 * self.camera.zoom;
         if spacing >= 12. && spacing.is_finite() {
             let origin = self.camera.screen(r, grid.origin_x, grid.origin_y);
@@ -334,6 +458,19 @@ impl App {
             );
         }
         self.paint_annotations(&p, r, false);
+        if let (Some((origin, _)), Some(pos)) = (self.box_origin, ptr) {
+            p.rect_stroke(
+                Rect::from_two_pos(origin, pos.clamp(r.min, r.max)),
+                0.,
+                Stroke::new(1.0_f32, Color32::LIGHT_BLUE),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if let Some(stroke) = &self.paint_stroke {
+            for &(x, y) in &stroke.sites {
+                p.circle_filled(self.camera.screen(r, x, y), 3., Color32::LIGHT_BLUE);
+            }
+        }
         if self.drawing.picking {
             if let (Some((x, y)), Some(pos)) = (self.drawing.first_corner, ptr) {
                 p.rect_stroke(

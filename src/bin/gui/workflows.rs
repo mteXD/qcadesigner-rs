@@ -28,6 +28,9 @@ impl App {
             let res = self
                 .editor
                 .paste(self.clip.as_ref().unwrap(), self.layer, dx, dy);
+            if res.is_ok() {
+                self.read_properties();
+            }
             self.command_result(res);
             ui.close_menu();
         }

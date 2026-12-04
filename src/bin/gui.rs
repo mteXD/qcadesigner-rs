@@ -51,15 +51,12 @@ enum Action {
     #[default]
     Select,
     Add,
-    Delete,
-    Edit,
 }
 impl Action {
     fn tool(self) -> Tool {
         match self {
             Self::Add => Tool::Place,
-            Self::Delete => Tool::Delete,
-            _ => Tool::Select,
+            Self::Select => Tool::Select,
         }
     }
 }
@@ -107,6 +104,8 @@ struct App {
     generation: u64,
     pan_previous: Option<Pos2>,
     drag_origin: Option<Pos2>,
+    box_origin: Option<(Pos2, bool)>,
+    paint_stroke: Option<viewport::PaintStroke>,
     previous_primary_empty: Option<bool>,
     #[cfg(test)]
     layout: std::collections::BTreeMap<&'static str, Rect>,
@@ -157,6 +156,8 @@ impl Default for App {
             generation: 0,
             pan_previous: None,
             drag_origin: None,
+            box_origin: None,
+            paint_stroke: None,
             previous_primary_empty: None,
             #[cfg(test)]
             layout: Default::default(),
@@ -280,6 +281,8 @@ impl App {
         self.action = Action::Select;
         self.previous_primary_empty = None;
         self.drag_origin = None;
+        self.box_origin = None;
+        self.paint_stroke = None;
         self.pan_previous = None;
         self.camera = Camera::default();
         self.fit = !self.editor.design().cells.is_empty()
@@ -326,9 +329,8 @@ impl App {
         self.action = action;
         self.previous_primary_empty = None;
         self.drag_origin = None;
-        if action == Action::Edit {
-            self.read_properties();
-        }
+        self.box_origin = None;
+        self.paint_stroke = None;
     }
     fn read_properties(&mut self) {
         if let Some(c) = self
@@ -404,19 +406,27 @@ impl App {
         }
     }
     fn undo(&mut self) {
-        self.editor.undo();
+        if self.editor.undo() {
+            self.read_properties();
+        }
         self.sync_layers();
         self.refresh_grids();
         self.drawing.selected = None;
         self.drag_origin = None;
+        self.box_origin = None;
+        self.paint_stroke = None;
         self.invalidate_stale();
     }
     fn redo(&mut self) {
-        self.editor.redo();
+        if self.editor.redo() {
+            self.read_properties();
+        }
         self.sync_layers();
         self.refresh_grids();
         self.drawing.selected = None;
         self.drag_origin = None;
+        self.box_origin = None;
+        self.paint_stroke = None;
         self.invalidate_stale();
     }
     fn start(&mut self) {
@@ -577,17 +587,12 @@ impl App {
             .exact_width(92.)
             .resizable(false)
             .show(ctx, |ui| {
-                for (action, label) in [
-                    (Action::Select, "Select"),
-                    (Action::Add, "Add"),
-                    (Action::Delete, "Delete"),
-                    (Action::Edit, "Edit"),
-                ] {
+                for (action, label) in [(Action::Select, "Select"), (Action::Add, "Add")] {
                     let r = ui.selectable_label(self.action == action, label);
                     let r = if action == Action::Select {
-                        r.on_hover_text("Click to select; drag cells to move (snapped)")
+                        r.on_hover_text("Drag empty space to box select; drag a cell to move")
                     } else {
-                        r
+                        r.on_hover_text("Click or drag to add cells along the snap grid")
                     };
                     self.record(label, r.rect);
                     if r.clicked() {
@@ -656,13 +661,17 @@ impl App {
                             self.delete_selected();
                         }
                     }
-                    if matches!(self.action, Action::Add | Action::Edit) {
+                    let has_selection = self.selected().is_some();
+                    if self.action == Action::Add || has_selection {
                         ui.separator();
-                        ui.heading(if self.action == Action::Add {
-                            "New cell properties"
-                        } else {
+                        ui.heading(if has_selection {
                             "Edit selection"
+                        } else {
+                            "New cell properties"
                         });
+                        if self.action == Action::Add && has_selection {
+                            ui.label("These properties also apply to new cells drawn in Add mode.");
+                        }
                         egui::ComboBox::from_label("Role")
                             .selected_text(format!("{:?}", self.draft_function))
                             .show_ui(ui, |ui| {
@@ -699,12 +708,9 @@ impl App {
                                 .speed(0.01),
                         );
                         ui.label("Dots show saved charge, not a simulated state.");
-                        if self.action == Action::Edit
+                        if has_selection
                             && ui
-                                .add_enabled(
-                                    !self.editor.selection().is_empty(),
-                                    egui::Button::new("Apply properties"),
-                                )
+                                .add_enabled(!busy, egui::Button::new("Apply properties"))
                                 .clicked()
                         {
                             self.apply_properties();

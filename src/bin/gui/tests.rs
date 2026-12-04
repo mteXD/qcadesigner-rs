@@ -340,9 +340,8 @@ fn ribbon_add_select_drag_delete_and_panel_retention() {
     assert!(app.editor.design().cell(id).unwrap().x > 0.);
     app.undo();
     assert_eq!(app.editor.design().cell(id).unwrap().x, 0.);
-    let button = app_layout_center("Delete", &app);
-    click(&mut app, &ctx, button);
     click(&mut app, &ctx, pos);
+    frame(&mut app, &ctx, vec![key(Key::Delete)], false);
     assert!(app.editor.design().cells.is_empty());
     assert!(app.layout.contains_key("simulation"));
 }
@@ -350,8 +349,113 @@ fn app_layout_center(name: &str, app: &App) -> Pos2 {
     app.layout[name].center()
 }
 
+fn viewport_drag(app: &mut App, ctx: &egui::Context, start: Pos2, end: Pos2, shift: bool) {
+    let modifiers = egui::Modifiers {
+        shift,
+        ..Default::default()
+    };
+    for (pos, pressed) in [(start, Some(true)), (end, None), (end, Some(false))] {
+        let mut events = vec![egui::Event::PointerMoved(pos)];
+        if let Some(pressed) = pressed {
+            events.push(egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers,
+            });
+        }
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200., 800.))),
+                events,
+                modifiers,
+                ..Default::default()
+            },
+            |ctx| app.ui(ctx),
+        );
+    }
+}
+
 #[test]
-fn file_view_menus_and_edit_ribbon_keep_simulation_panel() {
+fn drag_add_fills_skipped_grid_sites_and_undoes_in_one_step() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    app.add_at(40., 0.);
+    app.set_action(Action::Add);
+    app.draft_clock = 2;
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let r = app.layout["viewport"];
+    let start = app.camera.screen(r, 0., 0.);
+    let end = app.camera.screen(r, 80., 0.);
+    viewport_drag(&mut app, &ctx, start, end, false);
+    let mut sites: Vec<_> = app
+        .editor
+        .design()
+        .cells
+        .iter()
+        .map(|c| (c.x as i32, c.clock))
+        .collect();
+    sites.sort();
+    assert_eq!(sites, [(0, 2), (20, 2), (40, 0), (60, 2), (80, 2)]);
+    app.undo();
+    assert_eq!(app.editor.design().cells.len(), 1);
+    assert_eq!(app.editor.design().cells[0].x, 40.);
+    app.redo();
+    assert_eq!(app.editor.design().cells.len(), 5);
+}
+
+#[test]
+fn box_select_and_context_delete_work_without_switching_tools() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    for x in [0., 40., 100.] {
+        app.add_at(x, 0.);
+    }
+    let identity = app.editor.identity();
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+    let r = app.layout["viewport"];
+    let start = app.camera.screen(r, -15., -15.);
+    let end = app.camera.screen(r, 55., 15.);
+    viewport_drag(&mut app, &ctx, start, end, false);
+    assert_eq!(
+        app.editor.selection().iter().copied().collect::<Vec<_>>(),
+        [1, 2]
+    );
+    assert_eq!(app.editor.identity(), identity);
+    let start = app.camera.screen(r, 85., -15.);
+    let end = app.camera.screen(r, 115., 15.);
+    viewport_drag(&mut app, &ctx, start, end, true);
+    assert_eq!(app.editor.selection().len(), 3);
+
+    let pos = app.camera.screen(r, 40., 0.);
+    for pressed in [true, false] {
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: PointerButton::Secondary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ],
+            false,
+        );
+    }
+    frame(&mut app, &ctx, vec![], false);
+    let delete = app.layout["viewport context delete"].center();
+    click(&mut app, &ctx, delete);
+    assert!(app.editor.design().cells.is_empty());
+    app.undo();
+    assert_eq!(app.editor.design().cells.len(), 3);
+}
+
+#[test]
+fn file_view_menus_and_selection_properties_keep_simulation_panel() {
     let ctx = egui::Context::default();
     let mut app = App::default();
     app.add_at(0., 0.);
@@ -359,9 +463,7 @@ fn file_view_menus_and_edit_ribbon_keep_simulation_panel() {
     frame(&mut app, &ctx, vec![], false);
     frame(&mut app, &ctx, vec![], false);
     let panel = app.layout["simulation"];
-    let edit = app.layout["Edit"].center();
-    click(&mut app, &ctx, edit);
-    assert_eq!(app.action, Action::Edit);
+    assert_eq!(app.action, Action::Select);
     assert_eq!(app.editor.tool(), Tool::Select);
     assert!(app.layout.contains_key("label"));
     let file = app.layout["File"].center();
@@ -598,7 +700,7 @@ fn select_click_only_has_no_history() {
 
 #[test]
 fn double_click_empty_places_once_with_defaults_and_preserves_mode() {
-    for action in [Action::Select, Action::Add, Action::Delete, Action::Edit] {
+    for action in [Action::Select, Action::Add] {
         let ctx = egui::Context::default();
         let mut app = App::default();
         app.set_action(action);
@@ -632,8 +734,8 @@ fn double_click_empty_places_once_with_defaults_and_preserves_mode() {
 }
 
 #[test]
-fn double_click_existing_never_adds_even_after_delete() {
-    for action in [Action::Select, Action::Add, Action::Delete, Action::Edit] {
+fn double_click_existing_never_adds() {
+    for action in [Action::Select, Action::Add] {
         let ctx = egui::Context::default();
         let mut app = App::default();
         app.add_at(0., 0.);
@@ -645,10 +747,7 @@ fn double_click_existing_never_adds_even_after_delete() {
         let identity = app.editor.identity();
         click(&mut app, &ctx, pos);
         assert_eq!(app.editor.identity(), identity, "{action:?}");
-        assert_eq!(
-            app.editor.design().cells.len(),
-            usize::from(action != Action::Delete)
-        );
+        assert_eq!(app.editor.design().cells.len(), 1);
     }
 }
 
