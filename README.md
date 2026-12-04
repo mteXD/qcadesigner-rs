@@ -169,3 +169,11 @@ qca print DESIGN.qca --layers 1,3 --output SELECTED.html
 Use the `print_layer` numbers from the layer listing. They count all layer records in file order, including drawing layers. Omitting `--layers` uses the visible layers.
 
 Substrates print as plain outlines. Rulers print as outlines or thin lines when drawn along a single axis. Their saved bounds count toward the page layout. The substrate grid and ruler graduations are canvas features, and the print exporter omits outlines below the original compositor's minimum stroke width.
+
+The CLI can also write native vector PostScript using the same paper, margins, layers and tiling settings.
+
+```sh
+qca print DESIGN.qca --format postscript --pages 2x1 --output DESIGN.ps
+```
+
+PostScript uses a Latin-1 font and substitutes `?` for unsupported glyphs. HTML remains the default and supports Unicode labels.

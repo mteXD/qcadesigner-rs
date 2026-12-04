@@ -1082,3 +1082,86 @@ fn print_custom_paper_rejects_invalid_dimensions_and_presets_before_creating_out
         assert!(!path.exists());
     }
 }
+
+#[test]
+fn print_native_postscript_shares_layout_and_encodes_label_text() {
+    use qcadesigner_rs::legacy::{AnnotationKind, Bounds, Design};
+
+    let scratch = Scratch::new();
+    let path = |name: &str| scratch.0.join(name).to_str().unwrap().to_owned();
+    let circuit = path("wide.qca");
+    let mut design = Design::load("tests/reference/wire.qca").unwrap();
+    design.move_cell(4, 540., 0.).unwrap();
+    design
+        .add_annotation(
+            Bounds {
+                x: 5.,
+                y: 30.,
+                width: 70.,
+                height: 10.,
+            },
+            AnnotationKind::Label {
+                text: "(A) \\ é α".into(),
+                rgb: [0, 0, 0],
+            },
+        )
+        .unwrap();
+    fs::write(&circuit, design.text()).unwrap();
+
+    let export = |name: &str, format: &str, extra: &[&str]| {
+        let output = path(name);
+        let mut args = vec![
+            "print",
+            &circuit,
+            "--format",
+            format,
+            "--paper-size",
+            "140.5x240.5",
+            "--landscape",
+            "true",
+            "--margins",
+            "20,15,10,25",
+            "--scale",
+            "1",
+            "--center",
+            "false",
+            "--output",
+            &output,
+        ];
+        args.extend(extra);
+        let run = cli(&args);
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        fs::read_to_string(output).unwrap()
+    };
+    let html = export("wide.html", "html", &[]);
+    let ps = export("wide.ps", "postscript", &[]);
+    let repeated = export("wide-repeat.ps", "ps", &[]);
+    assert_eq!(ps, repeated);
+    assert!(ps.starts_with("%!PS-Adobe-3.0\n"));
+    assert!(ps.contains("%%Pages: 4\n"));
+    assert!(ps.contains("%%BoundingBox: 0 0 682 399\n"));
+    assert!(ps.contains("/PageSize [681.732"));
+    assert_eq!(
+        ps.matches("\n%%Page: ").count(),
+        html.matches("<section class=\"print-tile\"").count()
+    );
+    assert!(ps.contains("<284129205c20e9203f>"));
+    assert!(ps.contains("rectclip\n"));
+    assert!(ps.contains("%%Page: 4 4\n"));
+    assert!(ps.ends_with("%%Trailer\n%%EOF\n"));
+
+    let drawing_only = export("drawing.ps", "ps", &["--layers", "2"]);
+    assert!(drawing_only.contains("%%Pages: 1\n"));
+    assert!(drawing_only.contains("<284129205c20e9203f>"));
+    assert!(!drawing_only.contains(" arc stroke"));
+
+    let invalid = path("invalid.ps");
+    let run = cli(&["print", &circuit, "--format", "pdf", "--output", &invalid]);
+    assert!(!run.status.success());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("expected --format html or postscript"));
+    assert!(!std::path::Path::new(&invalid).exists());
+}

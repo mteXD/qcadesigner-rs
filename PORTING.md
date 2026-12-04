@@ -14,7 +14,7 @@ The Rust baseline is mteXD/qcadesigner-rs master at `9c738029b9cba82fb3b93f2b01e
 | GUI | Rust egui implementation | Drawing, placement, selection, editing, bistable worker and graph |
 | Coherence, energy | coherence_vector.c/.h, coherence_vector_energy.c/.h | Missing at baseline |
 | Legacy vectors/buses | vector_table.c, design.c | ID-based explicit CSV at baseline. No native vector-table or exhaustive bus support |
-| print.rs | print.c, print_properties_dialog.c, objects/QCADPrintDialog.c, objects/QCADSubstrate.c, objects/QCADRuler.c | Print-ready HTML added on the review branch |
+| print.rs, print/ | print.c, print_properties_dialog.c, objects/QCADPrintDialog.c, objects/QCADSubstrate.c, objects/QCADRuler.c | Print-ready HTML and native PostScript added on the review branch |
 
 Independent truth checks are necessary even for exact C agreement. The checked-in historical demux rejects row D=1, S=0 at the documented hold phase. Keep the failing functional case and the passing waveform regression separately.
 
@@ -121,4 +121,12 @@ The CLI regression uses the C-resaved ruler fixture, checks both objects indepen
 
 The pinned C `QCADPrintDialog.c` stores custom width and height in its current display units, converts both to points for output, and exchanges them when the orientation changes. Margins remain assigned to the same edges of the oriented sheet. The Rust controls accept width and height in millimeters before rotation and exchange them for landscape. The exporter sets the oriented dimensions in CSS and uses those same dimensions for fitting and fixed-scale tiling. Dimensions must leave positive drawing area after margins and the title band. The C dialog adjusts competing margins automatically, while Rust reports an error.
 
-The CLI and egui regressions exercise custom dimensions and fixed-scale counts. The CLI also checks asymmetric margins, landscape and invalid values. WeasyPrint and Poppler verified the MediaBox on all seven sheets of a 140.5 × 240.5 mm PDF and all four sheets of its landscape counterpart. The A4 and Letter wire exports matched the prior build byte for byte across both orientations and all three layout modes. Native PostScript, the full C preset list, and the C dialog's alternative input units remain outside the Rust print workflow.
+The CLI and egui regressions exercise custom dimensions and fixed-scale counts. The CLI also checks asymmetric margins, landscape and invalid values. WeasyPrint and Poppler verified the MediaBox on all seven sheets of a 140.5 × 240.5 mm PDF and all four sheets of its landscape counterpart. The A4 and Letter wire exports matched the prior build byte for byte across both orientations and all three layout modes. The full C preset list and alternative input units remain open.
+
+### Native PostScript
+
+The original `print.c` emits document and page comments, object-specific PostScript, and a margin clip for each sheet. Its `print_util.c` can send that stream to a file or a print command. Rust's CLI writes a native Level 2 vector document to a file. It shares printable geometry, layer selection, page order, fit and fixed scale with the HTML exporter. The PostScript uses the Rust drawing styles and page captions, applies a sheet clip, and sets the physical paper size through `setpagedevice`.
+
+The CLI regression checks deterministic output, shared tile count, page size, layer filtering and escaped text. Ghostscript rendered a custom landscape wire export into four pages with the expected MediaBox and with A and Y on the first and fourth sheets. A two-page A4 export also rendered the substrate, the ruler across the page boundary, a clock region and a drawing label. The default HTML exports for the wire, ruler and demux matched the prior build byte for byte.
+
+PostScript text uses Helvetica with Latin-1 encoding and replaces unsupported characters with `?`. The GUI continues to export HTML. Native print command integration and platform printer checks remain separate.

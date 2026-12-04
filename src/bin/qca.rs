@@ -23,6 +23,7 @@ qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|rename-lay
 qca graph-csv GRAPH --output traces.csv
 qca inspect CIRCUIT.qca [--annotations true | --layers true]
 qca print CIRCUIT.qca --output PAGE.html [--landscape true --monochrome true --letter true]
+  --format html|postscript selects the output format (default html).
   --paper-size WIDTHxHEIGHT sets custom dimensions in mm before landscape rotation.
   --margins TOP,RIGHT,BOTTOM,LEFT sets the four paper margins in mm (default 12 each).
   --layers 1,3 prints only those document layers (see inspect --layers true).
@@ -164,6 +165,7 @@ fn run() -> Result<()> {
         if m.keys().any(|k| {
             ![
                 "output",
+                "format",
                 "landscape",
                 "monochrome",
                 "letter",
@@ -268,7 +270,13 @@ fn run() -> Result<()> {
             .and_then(|s| s.to_str())
             .unwrap_or("QCA design");
         let mut page = Vec::new();
-        qcadesigner_rs::print::write_html(&d, title, options, &mut page)?;
+        match m.get("format").map(String::as_str).unwrap_or("html") {
+            "html" => qcadesigner_rs::print::write_html(&d, title, options, &mut page)?,
+            "postscript" | "ps" => {
+                qcadesigner_rs::print::write_postscript(&d, title, options, &mut page)?
+            }
+            _ => return Err("expected --format html or postscript for print export".into()),
+        }
         return fs::OpenOptions::new()
             .write(true)
             .create_new(true)

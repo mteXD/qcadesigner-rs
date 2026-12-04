@@ -193,4 +193,6 @@ The [print layer checkpoint](PORTING.md#print-layer-selection) adds explicit lay
 
 The [native print outlines checkpoint](PORTING.md#native-print-outlines) adds substrate and ruler outlines, including their contribution to the selected layers' page bounds.
 
-The [custom paper checkpoint](PORTING.md#custom-paper-dimensions) adds millimeter dimensions to the GUI and CLI. PDF checks cover the MediaBox and fixed-scale page counts in both orientations. Native PostScript remains open.
+The [custom paper checkpoint](PORTING.md#custom-paper-dimensions) adds millimeter dimensions to the GUI and CLI. PDF checks cover the MediaBox and fixed-scale page counts in both orientations.
+
+The [native PostScript checkpoint](PORTING.md#native-postscript) adds CLI export using the same scene and pagination as HTML. Ghostscript verified custom paper and multi-page drawing output. GUI format selection, the full preset list and alternative input units remain open.

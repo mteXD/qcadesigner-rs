@@ -1,18 +1,20 @@
-//! Browser-printable circuit drawings. Tiling follows the fit and centering math in upstream print.c.
+//! Print-ready circuit drawings. Tiling follows the fit and centering math in upstream print.c.
 use crate::{
-    legacy::{AnnotationKind, Bounds, Design, Function},
+    legacy::{Annotation, AnnotationKind, Bounds, Cell, Design, Function},
     Result,
 };
 use std::{fmt::Write, io::Write as IoWrite};
 
 const COLORS: [&str; 4] = ["#226449", "#70349a", "#235a9d", "#373737"];
 
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
+mod postscript;
+mod svg;
+
+pub use postscript::write_postscript;
+pub use svg::write_html;
+
+const TITLE_BAND_MM: f64 = 12.;
+const POINTS_PER_MM: f64 = 72. / 25.4;
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -101,7 +103,6 @@ impl Margins {
             return Err("print margins must be finite and nonnegative (mm)".into());
         }
         let [width, height] = paper_tenths_mm;
-        const TITLE_BAND_MM: f64 = 12.;
         let width = (width - 10. * (left + right)) / 10.;
         let height = (height - 10. * (top + bottom + TITLE_BAND_MM)) / 10.;
         if width <= 0. || height <= 0. {
@@ -224,63 +225,49 @@ fn tiled_views(
     Ok(views)
 }
 
+fn view_scale(view: Bounds, area_mm: [f64; 2]) -> f64 {
+    (area_mm[0] / view.width).min(area_mm[1] / view.height)
+}
+
 fn native_outline_width(view: Bounds, paper_mm: [f64; 2]) -> Option<f64> {
     // print.c defines linewidth in points and both native objects skip it at epsilon.
-    let points_per_nm = (paper_mm[0] / view.width).min(paper_mm[1] / view.height) * (72. / 25.4);
+    let points_per_nm = view_scale(view, paper_mm) * POINTS_PER_MM;
     let points = (0.1 * points_per_nm).min(1.);
     (points > 0.1).then(|| points / points_per_nm)
 }
 
-fn draw_ruler_outline(
-    drawing: &mut String,
-    bounds: Bounds,
-    rgb: [u16; 3],
-    monochrome: bool,
-    stroke: f64,
-) {
-    let Bounds {
-        x,
-        y,
-        width,
-        height,
-    } = bounds;
-    let [r, g, b] = rgb.map(|channel| channel >> 8);
-    let ink = if monochrome {
-        "#191919".into()
-    } else {
-        format!("#{r:02x}{g:02x}{b:02x}")
-    };
-    let right = x + width;
-    let bottom = y + height;
-    let inset = stroke / 2.;
-    // Ghostscript paints a hairline when the C ruler's clip is degenerate.
-    if width == 0. || height == 0. {
-        writeln!(drawing, "<line data-print-object=\"ruler\" x1=\"{x}\" y1=\"{y}\" x2=\"{right}\" y2=\"{bottom}\" stroke=\"{ink}\" stroke-width=\"{inset}\"/>").unwrap();
-        return;
-    }
-    // For a rectangular ruler the clip keeps the inner half of the stroke.
-    write!(drawing, "<path data-print-object=\"ruler\" fill=\"{ink}\" fill-rule=\"evenodd\" d=\"M {x} {y} H {right} V {bottom} H {x} Z").unwrap();
-    if width > stroke && height > stroke {
-        write!(
-            drawing,
-            " M {} {} H {} V {} H {} Z",
-            x + inset,
-            y + inset,
-            right - inset,
-            bottom - inset,
-            x + inset
-        )
-        .unwrap();
-    }
-    drawing.push_str("\"/>\n");
+#[derive(Clone, Copy)]
+struct Page {
+    view: Bounds,
+    tile: Option<(usize, usize)>,
 }
 
-pub fn write_html(
-    design: &Design,
-    title: &str,
-    options: Options,
-    mut writer: impl IoWrite,
-) -> Result<()> {
+impl Page {
+    fn caption(self, title: &str, index: usize, total: usize) -> String {
+        match self.tile {
+            Some((column, row)) => format!(
+                "{title} · Page {}/{} · Column {}, row {}",
+                index + 1,
+                total,
+                column + 1,
+                row + 1
+            ),
+            None => title.into(),
+        }
+    }
+}
+
+struct Layout<'a> {
+    cells: Vec<&'a Cell>,
+    annotations: Vec<&'a Annotation>,
+    paper_mm: [f64; 2],
+    area_mm: [f64; 2],
+    paper_css: String,
+    margins_css: String,
+    pages: Vec<Page>,
+}
+
+fn layout<'a>(design: &'a Design, options: &Options) -> Result<Layout<'a>> {
     let selected = options
         .layers
         .as_ref()
@@ -347,13 +334,6 @@ pub fn write_html(
     if !width.is_finite() || !height.is_finite() || width <= 0. || height <= 0. {
         return Err("nothing with finite visible bounds to print".into());
     }
-    let color = |phase| {
-        if options.monochrome {
-            "#191919"
-        } else {
-            COLORS[phase]
-        }
-    };
     let (paper_tenths_mm, paper) = options.paper()?;
     let ([w, h], margins) = options.margins.page_geometry(paper_tenths_mm)?;
     let bounds = Bounds {
@@ -362,57 +342,150 @@ pub fn write_html(
         width,
         height,
     };
-    let tiles = options
-        .tiles
-        .map(|tiles| tiled_views(bounds, [w, h], tiles))
-        .transpose()?;
-    let view = tiles
-        .as_ref()
-        .and_then(|tiles| tiles.first())
-        .map_or(bounds, |&(_, _, view)| view);
-    let outline_width = native_outline_width(view, [w, h]);
-    let title = escape(title);
-    let mut drawing = String::new();
-    for a in &annotations {
-        if let (AnnotationKind::Substrate { .. }, Some(stroke)) = (&a.kind, outline_width) {
-            let Bounds {
-                x,
-                y,
-                width,
-                height,
-            } = a.bounds;
-            writeln!(drawing, "<rect data-print-object=\"substrate\" x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" fill=\"none\" stroke=\"#000\" stroke-width=\"{stroke}\" stroke-linejoin=\"round\"/>").unwrap();
-        }
-        if let AnnotationKind::ClockRegion { phase } = a.kind {
-            let Bounds {
-                x,
-                y,
-                width,
-                height,
-            } = a.bounds;
-            let c = color(phase);
-            writeln!(drawing,"<rect x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" fill=\"none\" stroke=\"{c}\" stroke-width=\"0.7\" stroke-dasharray=\"2 2\"/><text x=\"{x}\" y=\"{}\" font-size=\"4\" fill=\"{c}\">Phase {phase}</text>",y+4.).unwrap();
+    let pages = match options.tiles {
+        Some(tiles) => tiled_views(bounds, [w, h], tiles)?
+            .into_iter()
+            .map(|(column, row, view)| Page {
+                view,
+                tile: Some((column, row)),
+            })
+            .collect(),
+        None => vec![Page {
+            view: bounds,
+            tile: None,
+        }],
+    };
+    Ok(Layout {
+        cells,
+        annotations,
+        paper_mm: paper_tenths_mm.map(|size| size / 10.),
+        area_mm: [w, h],
+        paper_css: paper,
+        margins_css: margins,
+        pages,
+    })
+}
+
+struct Dot {
+    x: f64,
+    y: f64,
+    radius: f64,
+    occupied: f64,
+}
+
+enum TextStyle<'a> {
+    Centered,
+    Left(&'a str),
+    Fitted { ink: &'a str, width: f64 },
+}
+
+struct Edges {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+enum Ruler {
+    Line {
+        from: [f64; 2],
+        to: [f64; 2],
+        width: f64,
+    },
+    Outline {
+        outer: Edges,
+        inner: Option<Edges>,
+    },
+}
+
+enum Outline<'a> {
+    Substrate(f64),
+    Clock(&'a str),
+}
+
+trait Drawing {
+    fn outline(&mut self, bounds: Bounds, style: Outline<'_>);
+    fn cell(&mut self, bounds: Bounds, ink: &str, dots: impl Iterator<Item = Dot>);
+    fn ruler(&mut self, ruler: Ruler, ink: &str);
+    fn text(&mut self, at: [f64; 2], text: &str, size: f64, style: TextStyle<'_>);
+}
+
+fn ruler_shape(bounds: Bounds, stroke: f64) -> Ruler {
+    let Bounds {
+        x,
+        y,
+        width,
+        height,
+    } = bounds;
+    let right = x + width;
+    let bottom = y + height;
+    let inset = stroke / 2.;
+    // Ghostscript paints a hairline when the C ruler's clip is degenerate.
+    if width == 0. || height == 0. {
+        return Ruler::Line {
+            from: [x, y],
+            to: [right, bottom],
+            width: inset,
+        };
+    }
+    // For a rectangular ruler the clip keeps the inner half of the stroke.
+    Ruler::Outline {
+        outer: Edges {
+            left: x,
+            top: y,
+            right,
+            bottom,
+        },
+        inner: (width > stroke && height > stroke).then_some(Edges {
+            left: x + inset,
+            top: y + inset,
+            right: right - inset,
+            bottom: bottom - inset,
+        }),
+    }
+}
+
+fn draw(layout: &Layout<'_>, monochrome: bool, drawing: &mut impl Drawing) {
+    let outline_width = native_outline_width(layout.pages[0].view, layout.area_mm);
+    let color = |phase| if monochrome { "#191919" } else { COLORS[phase] };
+    for a in &layout.annotations {
+        match (&a.kind, outline_width) {
+            (AnnotationKind::Substrate { .. }, Some(stroke)) => {
+                drawing.outline(a.bounds, Outline::Substrate(stroke));
+            }
+            (AnnotationKind::ClockRegion { phase }, _) => {
+                let ink = color(*phase);
+                drawing.outline(a.bounds, Outline::Clock(ink));
+                drawing.text(
+                    [a.bounds.x, a.bounds.y + 4.],
+                    &format!("Phase {phase}"),
+                    4.,
+                    TextStyle::Left(ink),
+                );
+            }
+            _ => {}
         }
     }
-    for cell in cells {
-        let c = color(cell.clock);
-        let (x, y) = (cell.x - cell.width / 2., cell.y - cell.height / 2.);
-        writeln!(drawing,"<g stroke=\"{c}\" stroke-width=\"0.55\"><rect x=\"{x}\" y=\"{y}\" width=\"{}\" height=\"{}\" fill=\"white\"/>",cell.width,cell.height).unwrap();
-        for dot in &cell.dots {
+    for cell in &layout.cells {
+        let y = cell.y - cell.height / 2.;
+        let bounds = Bounds {
+            x: cell.x - cell.width / 2.,
+            y,
+            width: cell.width,
+            height: cell.height,
+        };
+        let dots = cell.dots.iter().map(|dot| {
             let radius = dot.diameter / 2.;
-            let occupied = (dot.charge / 1.602176462e-19).clamp(0., 1.) * radius;
-            writeln!(drawing,"<circle cx=\"{}\" cy=\"{}\" r=\"{radius}\" fill=\"none\"/><circle cx=\"{}\" cy=\"{}\" r=\"{occupied}\" fill=\"{c}\" stroke=\"none\"/>", dot.x,dot.y,dot.x,dot.y).unwrap();
-        }
-        drawing.push_str("</g>\n");
+            Dot {
+                x: dot.x,
+                y: dot.y,
+                radius,
+                occupied: (dot.charge / 1.602176462e-19).clamp(0., 1.) * radius,
+            }
+        });
+        drawing.cell(bounds, color(cell.clock), dots);
         if !cell.label.is_empty() {
-            writeln!(
-                drawing,
-                "<text x=\"{}\" y=\"{}\" font-size=\"5\" text-anchor=\"middle\">{}</text>",
-                cell.x,
-                y - 1.,
-                escape(&cell.label)
-            )
-            .unwrap();
+            drawing.text([cell.x, y - 1.], &cell.label, 5., TextStyle::Centered);
         }
         let role = match cell.function {
             Function::Input => "IN",
@@ -421,74 +494,47 @@ pub fn write_html(
             Function::Normal => "",
         };
         if !role.is_empty() {
-            writeln!(
-                drawing,
-                "<text x=\"{}\" y=\"{}\" font-size=\"4\" text-anchor=\"middle\">{role}</text>",
-                cell.x,
-                y + cell.height + 5.
-            )
-            .unwrap();
+            drawing.text(
+                [cell.x, y + cell.height + 5.],
+                role,
+                4.,
+                TextStyle::Centered,
+            );
         }
     }
-    for a in annotations {
-        if let (AnnotationKind::Ruler { rgb }, Some(stroke)) = (&a.kind, outline_width) {
-            draw_ruler_outline(&mut drawing, a.bounds, *rgb, options.monochrome, stroke);
-        }
-        if let AnnotationKind::Label { text, rgb } = &a.kind {
-            let [r, g, b] = rgb.map(|v| v >> 8);
-            let ink = if options.monochrome || r + g + b > 625 {
-                "#191919".into()
-            } else {
-                format!("#{r:02x}{g:02x}{b:02x}")
-            };
-            let font = a.bounds.height * 0.8;
-            // Fit the drawing label into its saved world-coordinate bounds.
-            writeln!(drawing,"<text x=\"{}\" y=\"{}\" font-size=\"{font}\" fill=\"{ink}\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">{}</text>",a.bounds.x,a.bounds.y+font,a.bounds.width,escape(text)).unwrap();
-        }
-    }
-    let header=format!("<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>{title}</title>\n<style>@page{{size:{paper};margin:{margins}}}body{{margin:0;color:#191919;font:12pt sans-serif}}h1{{font-size:12pt;line-height:5mm;margin:0 0 3mm;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}}svg{{display:block;max-width:100%;height:auto}}@media print{{svg{{width:{w}mm;height:{h}mm;break-inside:avoid}}.print-tile:not(:last-child){{break-after:page}}}}</style>\n<body>\n");
-    let mut write = || -> std::io::Result<()> {
-        writer.write_all(header.as_bytes())?;
-        let mut page = |caption: &str,
-                        b: Bounds,
-                        tile: Option<(usize, usize)>|
-         -> std::io::Result<()> {
-            if let Some((column, row)) = tile {
-                writeln!(
-                    writer,
-                    "<section class=\"print-tile\" data-column=\"{}\" data-row=\"{}\">",
-                    column + 1,
-                    row + 1
-                )?;
+    for a in &layout.annotations {
+        match (&a.kind, outline_width) {
+            (AnnotationKind::Ruler { rgb }, Some(stroke)) => {
+                let [r, g, b] = rgb.map(|v| v >> 8);
+                let ink = if monochrome {
+                    "#191919".into()
+                } else {
+                    format!("#{r:02x}{g:02x}{b:02x}")
+                };
+                drawing.ruler(ruler_shape(a.bounds, stroke), &ink);
             }
-            writeln!(writer, "<h1>{caption}</h1>")?;
-            writeln!(writer,"<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"Circuit drawing\" width=\"{w}mm\" height=\"{h}mm\" overflow=\"hidden\" viewBox=\"{} {} {} {}\">",b.x,b.y,b.width,b.height)?;
-            writer.write_all(drawing.as_bytes())?;
-            writeln!(writer, "</svg>")?;
-            if tile.is_some() {
-                writeln!(writer, "</section>")?;
-            }
-            Ok(())
-        };
-        if let Some(tiles) = &tiles {
-            let total = tiles.len();
-            for (n, &(column, row, b)) in tiles.iter().enumerate() {
-                let caption = format!(
-                    "{title} · Page {}/{} · Column {}, row {}",
-                    n + 1,
-                    total,
-                    column + 1,
-                    row + 1
+            (AnnotationKind::Label { text, rgb }, _) => {
+                let [r, g, b] = rgb.map(|v| v >> 8);
+                let ink = if monochrome || r + g + b > 625 {
+                    "#191919".into()
+                } else {
+                    format!("#{r:02x}{g:02x}{b:02x}")
+                };
+                let font = a.bounds.height * 0.8;
+                // Fit the drawing label into its saved world-coordinate bounds.
+                drawing.text(
+                    [a.bounds.x, a.bounds.y + font],
+                    text,
+                    font,
+                    TextStyle::Fitted {
+                        ink: &ink,
+                        width: a.bounds.width,
+                    },
                 );
-                page(&caption, b, Some((column, row)))?;
             }
-        } else {
-            page(&title, bounds, None)?;
+            _ => {}
         }
-        writer.write_all(b"</body></html>\n")?;
-        writer.flush()
-    };
-    write().map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(test)]
