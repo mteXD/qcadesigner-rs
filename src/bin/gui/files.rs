@@ -1,5 +1,5 @@
 use super::*;
-use qcadesigner_rs::print::{self, Options};
+use qcadesigner_rs::print::{self, InputUnit, Options, PaperPreset};
 use std::{fs, io::BufWriter, path::Path};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -101,6 +101,7 @@ pub(super) struct FilePrompt {
     error: Option<String>,
     print: Options,
     print_format: PrintFormat,
+    print_unit: InputUnit,
 }
 impl App {
     pub(super) fn prompt_file(&mut self, action: FileAction) {
@@ -120,6 +121,7 @@ impl App {
             error: None,
             print: Options::default(),
             print_format: PrintFormat::default(),
+            print_unit: InputUnit::default(),
         });
     }
     pub(super) fn file_dialog(&mut self, ctx: &egui::Context) {
@@ -190,27 +192,54 @@ impl App {
                 ui.checkbox(&mut prompt.print.landscape, "Landscape");
                 ui.checkbox(&mut prompt.print.monochrome, "Monochrome");
                 let mut custom = prompt.print.custom_paper_mm.is_some();
-                ui.add_enabled(
-                    !custom,
-                    egui::Checkbox::new(&mut prompt.print.letter, "US Letter"),
-                );
+                let previous_preset = prompt.print.selected_paper();
+                let mut selected = previous_preset;
+                ui.add_enabled_ui(!custom, |ui| {
+                    let picker = egui::ComboBox::from_label("Paper preset")
+                        .selected_text(previous_preset.name())
+                        .height(200.)
+                        .show_ui(ui, |ui| {
+                            for &preset in PaperPreset::ALL {
+                                let item =
+                                    ui.selectable_value(&mut selected, preset, preset.name());
+                                if preset.name() == "Legal" {
+                                    self.record("file paper Legal", item.rect);
+                                }
+                            }
+                        });
+                    self.record("file paper preset", picker.response.rect);
+                });
+                if previous_preset != selected {
+                    prompt.print.paper_preset = Some(selected);
+                    prompt.error = None;
+                }
                 let custom_toggle = ui.checkbox(&mut custom, "Custom paper size");
                 self.record("file custom paper", custom_toggle.rect);
                 if custom_toggle.changed() {
                     prompt.print.custom_paper_mm = custom.then(|| prompt.print.preset_paper_mm());
-                    if custom {
-                        prompt.print.letter = false;
-                    }
                     prompt.error = None;
                 }
+                ui.horizontal(|ui| {
+                    ui.label("Units");
+                    for unit in InputUnit::ALL {
+                        let item = ui.selectable_value(&mut prompt.print_unit, unit, unit.symbol());
+                        if unit == InputUnit::Inch {
+                            self.record("file paper inches", item.rect);
+                        }
+                    }
+                });
+                let unit = prompt.print_unit;
                 if let Some([width, height]) = &mut prompt.print.custom_paper_mm {
-                    ui.label("Dimensions in mm before landscape rotation");
+                    ui.label(format!(
+                        "Dimensions ({}) before landscape rotation",
+                        unit.symbol()
+                    ));
                     ui.horizontal(|ui| {
                         ui.label("Width");
-                        let width = ui.add(egui::DragValue::new(width).speed(1.));
+                        let width = ui.add(length_input(width, unit, 1.));
                         self.record("file paper width", width.rect);
                         ui.label("Height");
-                        let height = ui.add(egui::DragValue::new(height).speed(1.));
+                        let height = ui.add(length_input(height, unit, 1.));
                         self.record("file paper height", height.rect);
                         if width.changed() || height.changed() {
                             prompt.error = None;
@@ -252,7 +281,7 @@ impl App {
                     }
                 });
                 self.record("file print layers", layer_picker.header_response.rect);
-                ui.label("Margins (mm)");
+                ui.label(format!("Margins ({})", unit.symbol()));
                 let margins = &mut prompt.print.margins;
                 egui::Grid::new("print margins").show(ui, |ui| {
                     for (index, (edge, margin)) in [
@@ -265,7 +294,7 @@ impl App {
                     .enumerate()
                     {
                         ui.label(edge);
-                        let control = ui.add(egui::DragValue::new(margin).speed(0.1));
+                        let control = ui.add(length_input(margin, unit, 0.1));
                         if edge == "Left" {
                             self.record("file margin left", control.rect);
                         }
@@ -476,6 +505,17 @@ impl App {
         }
         Ok(())
     }
+}
+
+fn length_input(mm: &mut f64, unit: InputUnit, speed_mm: f64) -> egui::DragValue<'_> {
+    let factor = unit.mm_per_unit();
+    egui::DragValue::from_get_set(move |value| {
+        if let Some(value) = value {
+            *mm = value * factor;
+        }
+        *mm / factor
+    })
+    .speed(speed_mm / factor)
 }
 
 fn export_file(path: &Path, overwrite: bool) -> Result<fs::File, String> {

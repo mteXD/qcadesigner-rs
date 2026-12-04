@@ -24,8 +24,10 @@ qca graph-csv GRAPH --output traces.csv
 qca inspect CIRCUIT.qca [--annotations true | --layers true]
 qca print CIRCUIT.qca --output PAGE.html [--landscape true --monochrome true --letter true]
   --format html|postscript selects the output format (default html).
-  --paper-size WIDTHxHEIGHT sets custom dimensions in mm before landscape rotation.
-  --margins TOP,RIGHT,BOTTOM,LEFT sets the four paper margins in mm (default 12 each).
+  --paper NAME selects Letter, Legal, Ledger, 10x14, 11x17, A0–A10, or B0–B6 (default A4).
+  --paper-size WIDTHxHEIGHT sets custom dimensions before landscape rotation.
+  --margins TOP,RIGHT,BOTTOM,LEFT sets the four paper margins (default 12 mm each).
+  --units mm|cm|in|pt applies to custom dimensions and margins (default mm).
   --layers 1,3 prints only those document layers (see inspect --layers true).
   --pages COLSxROWS or --scale MM_PER_NM tiles at a common scale.
   Tiled options: --page-order across|down --center true|false.
@@ -169,8 +171,10 @@ fn run() -> Result<()> {
                 "landscape",
                 "monochrome",
                 "letter",
+                "paper",
                 "paper-size",
                 "margins",
+                "units",
                 "layers",
                 "pages",
                 "scale",
@@ -181,18 +185,44 @@ fn run() -> Result<()> {
         }) {
             return Err("unknown print option".into());
         }
-        use qcadesigner_rs::print::{Margins, PageOrder, TileSizing, Tiles};
+        use qcadesigner_rs::print::{
+            InputUnit, Margins, PageOrder, PaperPreset, TileSizing, Tiles,
+        };
+        let units = m.get("units").map(String::as_str).unwrap_or("mm");
+        let unit = InputUnit::ALL
+            .into_iter()
+            .find(|unit| unit.symbol() == units)
+            .ok_or("expected --units mm, cm, in, or pt")?;
+        let mm = unit.mm_per_unit();
+        let letter = parse(&m, "letter", false)?;
+        let custom = m.get("paper-size");
+        let paper_preset = match m.get("paper") {
+            Some(_) if custom.is_some() || letter => {
+                return Err("choose one of --paper, --paper-size, or --letter true".into());
+            }
+            Some(name) => Some(
+                PaperPreset::ALL
+                    .iter()
+                    .copied()
+                    .find(|paper| paper.name().eq_ignore_ascii_case(name.trim()))
+                    .ok_or_else(|| format!("unknown paper preset {name:?}; see qca --help"))?,
+            ),
+            None => None,
+        };
         let mut margins = Margins::default();
         if let Some(value) = m.get("margins") {
             let fields: Vec<_> = value.split(',').collect();
             let &[top, right, bottom, left] = fields.as_slice() else {
-                return Err("expected --margins TOP,RIGHT,BOTTOM,LEFT in mm".into());
+                return Err(format!(
+                    "expected --margins TOP,RIGHT,BOTTOM,LEFT in {units}"
+                ));
             };
             let margin = |edge, value: &str| {
                 value
                     .trim()
                     .parse::<f64>()
-                    .map_err(|_| format!("invalid {edge} print margin (mm): {value}"))
+                    .map(|value| value * mm)
+                    .map_err(|_| format!("invalid {edge} print margin ({units}): {value}"))
             };
             margins = Margins {
                 top: margin("top", top)?,
@@ -235,15 +265,15 @@ fn run() -> Result<()> {
         let options = qcadesigner_rs::print::Options {
             landscape: parse(&m, "landscape", false)?,
             monochrome: parse(&m, "monochrome", false)?,
-            letter: parse(&m, "letter", false)?,
-            custom_paper_mm: m
-                .get("paper-size")
+            letter,
+            paper_preset,
+            custom_paper_mm: custom
                 .map(|value| {
-                    let error = "expected --paper-size WIDTHxHEIGHT in mm";
-                    let (width, height) = value.split_once('x').ok_or(error)?;
-                    Ok::<_, &str>([
-                        width.trim().parse::<f64>().map_err(|_| error)?,
-                        height.trim().parse::<f64>().map_err(|_| error)?,
+                    let error = || format!("expected --paper-size WIDTHxHEIGHT in {units}");
+                    let (width, height) = value.split_once('x').ok_or_else(error)?;
+                    Ok::<_, String>([
+                        width.trim().parse::<f64>().map_err(|_| error())? * mm,
+                        height.trim().parse::<f64>().map_err(|_| error())? * mm,
                     ])
                 })
                 .transpose()?,

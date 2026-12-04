@@ -195,4 +195,6 @@ The [native print outlines checkpoint](PORTING.md#native-print-outlines) adds su
 
 The [custom paper checkpoint](PORTING.md#custom-paper-dimensions) adds millimeter dimensions to the GUI and CLI. PDF checks cover the MediaBox and fixed-scale page counts in both orientations.
 
-The [native PostScript checkpoint](PORTING.md#native-postscript) adds CLI and GUI export using the same scene and pagination as HTML. Ghostscript verified custom paper, multi-page drawing output and a five-sheet export from the GUI dialog. Direct printer integration, the full preset list and alternative input units remain open.
+The [native PostScript checkpoint](PORTING.md#native-postscript) adds CLI and GUI export using the same scene and pagination as HTML. Ghostscript verified custom paper, multi-page drawing output and a five-sheet export from the GUI dialog. Direct printer integration remains open.
+
+The [paper preset checkpoint](PORTING.md#paper-presets-and-input-units) adds all 23 named sizes from the C dialog and accepts millimeters, centimeters, inches and points for custom dimensions and margins.

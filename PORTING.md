@@ -121,7 +121,13 @@ The CLI regression uses the C-resaved ruler fixture, checks both objects indepen
 
 The pinned C `QCADPrintDialog.c` stores custom width and height in its current display units, converts both to points for output, and exchanges them when the orientation changes. Margins remain assigned to the same edges of the oriented sheet. The Rust controls accept width and height in millimeters before rotation and exchange them for landscape. The exporter sets the oriented dimensions in CSS and uses those same dimensions for fitting and fixed-scale tiling. Dimensions must leave positive drawing area after margins and the title band. The C dialog adjusts competing margins automatically, while Rust reports an error.
 
-The CLI and egui regressions exercise custom dimensions and fixed-scale counts. The CLI also checks asymmetric margins, landscape and invalid values. WeasyPrint and Poppler verified the MediaBox on all seven sheets of a 140.5 × 240.5 mm PDF and all four sheets of its landscape counterpart. The A4 and Letter wire exports matched the prior build byte for byte across both orientations and all three layout modes. The full C preset list and alternative input units remain open.
+The CLI and egui regressions exercise custom dimensions and fixed-scale counts. The CLI also checks asymmetric margins, landscape and invalid values. WeasyPrint and Poppler verified the MediaBox on all seven sheets of a 140.5 × 240.5 mm PDF and all four sheets of its landscape counterpart. The A4 and Letter wire exports matched the prior build byte for byte across both orientations and all three layout modes.
+
+### Paper presets and input units
+
+The GUI and CLI expose all 23 named sizes from `QCADPrintDialog.c`. The table stores the original dimensions in points and the Rust preset definitions convert them to millimeters. Ledger retains its wider first dimension. A4 keeps the existing nominal 210 × 297 mm size, within 0.005 pt of the C table's rounded point values. Letter keeps 215.9 × 279.4 mm. The GUI and CLI accept the C dialog's centimeters, inches, and points alongside millimeters. These units affect input dimensions and margins. The export continues to lay out the sheet in millimeters.
+
+The CLI tests cover C dimensions for Ledger and A5, Ledger rotation, and identical output from equivalent input in all four units. The egui test selects Legal and edits the left margin in inches before exporting at a fixed scale. A direct comparison checked the PostScript page size for every preset against the C table. Ghostscript and WeasyPrint respectively verified one-page Ledger and A5 PDFs with the expected MediaBoxes.
 
 ### Native PostScript
 
@@ -131,4 +137,4 @@ The CLI regression checks deterministic output, shared tile count, page size, la
 
 PostScript text uses Helvetica with Latin-1 encoding and replaces unsupported characters with `?`. The GUI offers both formats in **File → Print-ready page** and defaults to HTML. The format choice updates the filename suffix, and the dialog checks the actual destination before allowing an overwrite. Both formats receive the full dialog layout options. The GUI regression covers suffix changes, format mismatch, extension completion, overwrite confirmation and fixed-scale pagination with a custom margin. Ghostscript rendered the five-sheet A4 export produced by the GUI test, with A on the first sheet and Y on the last.
 
-Native print command integration, platform printer checks, the full C preset list and alternate input units remain open.
+Native print command integration and platform printer checks remain open.

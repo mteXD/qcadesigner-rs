@@ -155,9 +155,11 @@ Omit both `--pages` and `--scale` to fit the design on one sheet. An explicit gr
 
 For a fixed physical scale, select **Use fixed scale** after enabling tiled printing. The exporter computes the sheet count from the selected paper and scale. For example, `qca print DESIGN.qca --scale 0.5 --output SCALED.html` allocates 0.5 mm on paper per nanometer in the design. Print at 100% and disable the browser's headers and footers to preserve that scale.
 
-Set each sheet edge under **Margins (mm)** or use `--margins TOP,RIGHT,BOTTOM,LEFT`, for example `--margins 20,25,15,35`. Each edge defaults to 12 mm. Margins apply to the selected paper orientation in all three print modes. They must be finite and nonnegative and leave room for the drawing and its 12 mm title band.
+Set each sheet edge under **Margins** or use `--margins TOP,RIGHT,BOTTOM,LEFT`, for example `--margins 20,25,15,35`. Each edge defaults to 12 mm. Margins apply to the selected paper orientation in all three print modes. They must be finite and nonnegative and leave room for the drawing and its 12 mm title band.
 
-For a different sheet size, enable **Custom paper size** or pass `--paper-size 140.5x240.5` in width-by-height millimeters. Landscape swaps the two dimensions and keeps the margins on their named edges. Custom dimensions must be positive and finite. Use the paper size specified by the exported page when printing or saving to PDF.
+Choose **Paper preset** or pass `--paper Legal`. The available names are Letter, Legal, Ledger, 10x14, 11x17, A0 through A10, and B0 through B6. A4 remains the default, and `--letter true` still selects Letter. For a custom sheet, enable **Custom paper size** or pass `--paper-size 140.5x240.5` in width-by-height order. Landscape swaps the two dimensions and keeps the margins on their named edges. Use the paper size specified by the exported page when printing or saving to PDF.
+
+Use **Units** or `--units mm|cm|in|pt` to enter custom dimensions and margins. Millimeters are the default. The input unit does not affect named paper presets or the fixed scale, which is always in paper mm per design nm.
 
 Open **Layers to print** in the print dialog to choose which layers contribute to the drawing and its page bounds. An open print dialog starts with the visible layers checked, and you can also check a hidden layer for that export.
 

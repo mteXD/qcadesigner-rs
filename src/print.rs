@@ -7,9 +7,11 @@ use std::{fmt::Write, io::Write as IoWrite};
 
 const COLORS: [&str; 4] = ["#226449", "#70349a", "#235a9d", "#373737"];
 
+mod paper;
 mod postscript;
 mod svg;
 
+pub use paper::{InputUnit, PaperPreset};
 pub use postscript::write_postscript;
 pub use svg::write_html;
 
@@ -20,7 +22,9 @@ const POINTS_PER_MM: f64 = 72. / 25.4;
 pub struct Options {
     pub landscape: bool,
     pub monochrome: bool,
+    /// Select US Letter when no named preset is provided.
     pub letter: bool,
+    pub paper_preset: Option<PaperPreset>,
     /// Unrotated width and height in millimeters.
     pub custom_paper_mm: Option<[f64; 2]>,
     pub margins: Margins,
@@ -30,16 +34,20 @@ pub struct Options {
 }
 
 impl Options {
-    pub fn preset_paper_mm(&self) -> [f64; 2] {
-        if self.letter {
-            [215.9, 279.4]
+    pub fn selected_paper(&self) -> PaperPreset {
+        self.paper_preset.unwrap_or(if self.letter {
+            PaperPreset::LETTER
         } else {
-            [210., 297.]
-        }
+            PaperPreset::A4
+        })
+    }
+
+    pub fn preset_paper_mm(&self) -> [f64; 2] {
+        self.selected_paper().dimensions_mm()
     }
 
     fn paper(&self) -> Result<([f64; 2], String)> {
-        if self.letter && self.custom_paper_mm.is_some() {
+        if self.letter && self.paper_preset.is_none() && self.custom_paper_mm.is_some() {
             return Err("choose either custom paper size or US Letter".into());
         }
         let [mut width, mut height] = self
@@ -53,16 +61,20 @@ impl Options {
         if self.landscape {
             std::mem::swap(&mut width, &mut height);
         }
-        let css = if self.custom_paper_mm.is_some() {
-            format!("{width}mm {height}mm")
-        } else {
-            let preset = if self.letter { "letter" } else { "A4" };
+        let named_paper = match self.selected_paper().name() {
+            "A4" => Some("A4"),
+            "Letter" => Some("letter"),
+            _ => None,
+        };
+        let css = if let (None, Some(preset)) = (self.custom_paper_mm, named_paper) {
             let orientation = if self.landscape {
                 "landscape"
             } else {
                 "portrait"
             };
             format!("{preset} {orientation}")
+        } else {
+            format!("{width}mm {height}mm")
         };
         Ok(([width * 10., height * 10.], css))
     }

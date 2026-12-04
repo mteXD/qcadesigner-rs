@@ -1165,3 +1165,125 @@ fn print_native_postscript_shares_layout_and_encodes_label_text() {
     assert!(String::from_utf8_lossy(&run.stderr).contains("expected --format html or postscript"));
     assert!(!std::path::Path::new(&invalid).exists());
 }
+
+#[test]
+fn print_legacy_presets_keep_c_dimensions_and_orientation() {
+    let scratch = Scratch::new();
+    let path = |name: &str| scratch.0.join(name).to_str().unwrap().to_owned();
+    let wire = "tests/reference/wire.qca";
+    for (name, paper, landscape, expected_points) in [
+        ("ledger", "ledger", "false", [1224.57, 790.86]),
+        ("ledger-rotated", "Ledger", "true", [790.86, 1224.57]),
+        ("a5", "A5", "false", [419.53, 595.28]),
+    ] {
+        let output = path(&format!("{name}.ps"));
+        let run = cli(&[
+            "print",
+            wire,
+            "--paper",
+            paper,
+            "--landscape",
+            landscape,
+            "--format",
+            "postscript",
+            "--scale",
+            "1",
+            "--output",
+            &output,
+        ]);
+        assert!(
+            run.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let ps = fs::read_to_string(output).unwrap();
+        let size = ps
+            .split_once("/PageSize [")
+            .unwrap()
+            .1
+            .split_once(']')
+            .unwrap()
+            .0;
+        let points: Vec<f64> = size
+            .split_whitespace()
+            .map(|n| n.parse().unwrap())
+            .collect();
+        assert_eq!(points.len(), 2);
+        assert!(points
+            .iter()
+            .zip(expected_points)
+            .all(|(actual, expected)| (actual - expected).abs() < 1e-9));
+        assert!(ps.contains("%%Pages: 1\n"));
+    }
+    for (name, args) in [
+        ("old-letter.html", ["--letter", "true"]),
+        ("named-letter.html", ["--paper", "Letter"]),
+    ] {
+        let run = cli(&["print", wire, args[0], args[1], "--output", &path(name)]);
+        assert!(run.status.success());
+    }
+    assert_eq!(
+        fs::read(path("old-letter.html")).unwrap(),
+        fs::read(path("named-letter.html")).unwrap()
+    );
+
+    let invalid = path("invalid.html");
+    let run = cli(&["print", wire, "--paper", "unknown", "--output", &invalid]);
+    assert!(!run.status.success());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("unknown paper preset"));
+    let run = cli(&[
+        "print",
+        wire,
+        "--paper",
+        "A5",
+        "--paper-size",
+        "100x200",
+        "--output",
+        &invalid,
+    ]);
+    assert!(!run.status.success());
+    assert!(String::from_utf8_lossy(&run.stderr).contains("choose one of --paper"));
+    assert!(!std::path::Path::new(&invalid).exists());
+}
+
+#[test]
+fn print_convertible_units_produce_the_same_layout() {
+    let scratch = Scratch::new();
+    let path = |name: &str| scratch.0.join(name).to_str().unwrap().to_owned();
+    let wire = "tests/reference/wire.qca";
+    let mut baseline = None;
+    for (unit, paper, margins) in [
+        ("mm", "101.6x203.2", "12.7,12.7,12.7,12.7"),
+        ("cm", "10.16x20.32", "1.27,1.27,1.27,1.27"),
+        ("in", "4x8", "0.5,0.5,0.5,0.5"),
+        ("pt", "288x576", "36,36,36,36"),
+    ] {
+        let output = path(&format!("{unit}.html"));
+        let run = cli(&[
+            "print",
+            wire,
+            "--paper-size",
+            paper,
+            "--units",
+            unit,
+            "--margins",
+            margins,
+            "--scale",
+            "1",
+            "--output",
+            &output,
+        ]);
+        assert!(
+            run.status.success(),
+            "{unit}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let html = fs::read_to_string(output).unwrap();
+        assert_eq!(html.matches("<section class=\"print-tile\"").count(), 2);
+        assert_eq!(
+            &html,
+            baseline.get_or_insert_with(|| html.clone()),
+            "{unit}"
+        );
+    }
+}

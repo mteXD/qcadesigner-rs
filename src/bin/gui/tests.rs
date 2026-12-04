@@ -854,6 +854,54 @@ fn print_dialog_custom_paper_controls_fixed_scale_pagination() {
 }
 
 #[test]
+fn print_dialog_uses_legacy_preset_and_converts_margins_to_mm() {
+    let ctx = egui::Context::default();
+    let mut app = App::default();
+    let mut design = Design::parse(include_str!("../../../tests/reference/wire.qca")).unwrap();
+    design.move_cell(4, 540., 0.).unwrap();
+    app.replace_document(design, None);
+    app.prompt_file(FileAction::Print);
+    frame(&mut app, &ctx, vec![], false);
+    frame(&mut app, &ctx, vec![], false);
+
+    let picker = app.layout["file paper preset"].center();
+    click(&mut app, &ctx, picker);
+    let legal = app.layout["file paper Legal"].center();
+    click(&mut app, &ctx, legal);
+    let inches = app.layout["file paper inches"].center();
+    click(&mut app, &ctx, inches);
+    let margin = app.layout["file margin left"].center();
+    click(&mut app, &ctx, margin);
+    frame(&mut app, &ctx, vec![egui::Event::Text("1".into())], false);
+    frame(&mut app, &ctx, vec![key(Key::Enter)], false);
+    let tiles = app.layout["file tile"].center();
+    click(&mut app, &ctx, tiles);
+    let fixed = app.layout["file fixed scale"].center();
+    click(&mut app, &ctx, fixed);
+
+    let path = std::env::temp_dir().join(format!("qca-gui-legal-{}.html", std::process::id()));
+    set_file_dialog_path(&mut app, &ctx, &path);
+    let submit = app.layout["file submit"].center();
+    click(&mut app, &ctx, submit);
+    let html = std::fs::read_to_string(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let (paper, _) = html
+        .split_once("@page{size:")
+        .unwrap()
+        .1
+        .split_once(';')
+        .unwrap();
+    let dimensions: Vec<f64> = paper
+        .split_whitespace()
+        .map(|size| size.strip_suffix("mm").unwrap().parse().unwrap())
+        .collect();
+    assert!((dimensions[0] - 215.9).abs() < 1e-9);
+    assert!((dimensions[1] - 355.6).abs() < 1e-9);
+    assert!(html.contains("margin:12mm 12mm 12mm 25.4mm"));
+    assert_eq!(html.matches("<section class=\"print-tile\"").count(), 4);
+}
+
+#[test]
 fn print_dialog_exports_postscript_and_updates_the_suffix() {
     let ctx = egui::Context::default();
     let mut app = App::default();
