@@ -21,9 +21,10 @@ qca edit CIRCUIT --op add|set|delete|rotate|copy|add-layer|move-layer|rename-lay
   rename-layer --layer N --name NAME; remove-empty-layer --layer N;
   add-bus --name NAME --cells IDS (in bit order); remove-bus --name NAME.
 qca graph-csv GRAPH --output traces.csv
-qca inspect CIRCUIT.qca [--annotations true]
+qca inspect CIRCUIT.qca [--annotations true | --layers true]
 qca print CIRCUIT.qca --output PAGE.html [--landscape true --monochrome true --letter true]
   --margins TOP,RIGHT,BOTTOM,LEFT sets the four paper margins in mm (default 12 each).
+  --layers 1,3 prints only those document layers (see inspect --layers true).
   --pages COLSxROWS or --scale MM_PER_NM tiles at a common scale.
   Tiled options: --page-order across|down --center true|false.
 qca edit CIRCUIT --op add-annotation|set-annotation|remove-annotation|apply-region --output NEW.qca
@@ -166,6 +167,7 @@ fn run() -> Result<()> {
                 "monochrome",
                 "letter",
                 "margins",
+                "layers",
                 "pages",
                 "scale",
                 "page-order",
@@ -232,6 +234,21 @@ fn run() -> Result<()> {
             letter: parse(&m, "letter", false)?,
             margins,
             tiles,
+            layers: m
+                .get("layers")
+                .map(|value| {
+                    value
+                        .split(',')
+                        .map(|id| {
+                            id.trim()
+                                .parse::<usize>()
+                                .ok()
+                                .and_then(|n| n.checked_sub(1))
+                                .ok_or_else(|| format!("invalid print layer number {id:?}; expected a positive integer"))
+                        })
+                        .collect::<Result<Vec<_>>>()
+                })
+                .transpose()?,
         };
         let title = std::path::Path::new(&a[1])
             .file_name()
@@ -280,7 +297,7 @@ fn run() -> Result<()> {
         ]);
     }
     match a[0].as_str() {
-        "inspect" => allowed.push("annotations"),
+        "inspect" => allowed.extend(["annotations", "layers"]),
         "move" => allowed.extend(["cell", "dx", "dy", "output"]),
         "simulate" => {
             allowed.extend(["vector-table", "format", "verify-phase", "threshold"]);
@@ -331,7 +348,18 @@ fn run() -> Result<()> {
 
     match a[0].as_str() {
         "inspect" => {
-            if parse(&m, "annotations", false)? {
+            let annotations = parse(&m, "annotations", false)?;
+            if parse(&m, "layers", false)? {
+                if annotations {
+                    return Err("choose either --layers or --annotations".into());
+                }
+                println!("print_layer\tvisible\tname");
+                for (index, layer) in d.document_layers().iter().enumerate() {
+                    println!("{}\t{}\t{}", index + 1, layer.visible, layer.name);
+                }
+                return Ok(());
+            }
+            if annotations {
                 println!("annotation\tx_nm\ty_nm\twidth_nm\theight_nm\tkind");
                 for (index, a) in d.annotations().iter().enumerate() {
                     let b = a.bounds;

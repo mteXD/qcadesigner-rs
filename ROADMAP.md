@@ -187,4 +187,6 @@ The [tiled print checkpoint](PORTING.md#tiled-print-checkpoint) adds fit-to-grid
 
 Fixed-scale page counts and clipping are verified through the GUI, CLI, and PDF conversion. See [fixed-scale pagination](PORTING.md#fixed-scale-pagination). Custom margins and per-layer print settings remain open.
 
-The [custom margin checkpoint](PORTING.md#custom-print-margins) adds per-edge millimeter settings and verifies their effect on pagination. Per-layer filtering and substrate/ruler print rendering remain open.
+The [custom margin checkpoint](PORTING.md#custom-print-margins) adds per-edge millimeter settings and verifies their effect on pagination.
+
+The [print layer checkpoint](PORTING.md#print-layer-selection) adds explicit layer selection and verifies its effect on content and page bounds. Substrate and ruler print rendering remain open.

@@ -105,6 +105,41 @@ impl App {
                 ui.checkbox(&mut prompt.print.landscape, "Landscape");
                 ui.checkbox(&mut prompt.print.monochrome, "Monochrome");
                 ui.checkbox(&mut prompt.print.letter, "US Letter");
+                let layer_picker = ui.collapsing("Layers to print", |ui| {
+                    let mut selected = Vec::new();
+                    let mut changed = false;
+                    let mut second_layer = None;
+                    egui::ScrollArea::vertical()
+                        .max_height(135.)
+                        .show(ui, |ui| {
+                            for (index, layer) in
+                                self.editor.design().document_layers().iter().enumerate()
+                            {
+                                let mut include = prompt
+                                    .print
+                                    .layers
+                                    .as_ref()
+                                    .map_or(layer.visible, |layers| layers.contains(&index));
+                                let label = format!("{}. {}", index + 1, layer.name);
+                                let check = ui.checkbox(&mut include, label);
+                                if index == 1 {
+                                    second_layer = Some(check.rect);
+                                }
+                                changed |= check.changed();
+                                if include {
+                                    selected.push(index);
+                                }
+                            }
+                        });
+                    if let Some(rect) = second_layer {
+                        self.record("file print second layer", rect);
+                    }
+                    if changed {
+                        prompt.print.layers = Some(selected);
+                        prompt.error = None;
+                    }
+                });
+                self.record("file print layers", layer_picker.header_response.rect);
                 ui.label("Margins (mm)");
                 let margins = &mut prompt.print.margins;
                 egui::Grid::new("print margins").show(ui, |ui| {
@@ -209,7 +244,7 @@ impl App {
                 let submit = ui.add_enabled(allow, egui::Button::new(prompt.action.title()));
                 self.record("file submit", submit.rect);
                 if submit.clicked() {
-                    match self.perform_file(prompt.action, &path, prompt.print, prompt.confirmed) {
+                    match self.perform_file(prompt.action, &path, &prompt.print, prompt.confirmed) {
                         Ok(()) => {
                             if prompt.action == FileAction::Close {
                                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -229,7 +264,7 @@ impl App {
         &mut self,
         action: FileAction,
         path: &Path,
-        options: Options,
+        options: &Options,
         overwrite: bool,
     ) -> Result<(), String> {
         match action {
@@ -260,7 +295,7 @@ impl App {
                     .and_then(|s| s.to_str())
                     .unwrap_or("QCA design");
                 let mut bytes = Vec::new();
-                print::write_html(self.editor.design(), title, options, &mut bytes)?;
+                print::write_html(self.editor.design(), title, options.clone(), &mut bytes)?;
                 use std::io::Write;
                 export_file(path, overwrite)?
                     .write_all(&bytes)

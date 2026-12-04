@@ -41,6 +41,13 @@ pub struct Layer {
     pub name: String,
     pub status: u32,
 }
+/// A layer record in file order, including layers that do not contain cells.
+#[derive(Debug, Clone)]
+pub struct DocumentLayer {
+    pub name: String,
+    pub visible: bool,
+    start: usize,
+}
 #[derive(Debug, Clone)]
 pub struct Design {
     pub cells: Vec<Cell>,
@@ -51,6 +58,7 @@ pub struct Design {
     endings: Vec<String>,
     next_id: usize,
     layer_ranges: Vec<std::ops::Range<usize>>,
+    document_layers: Vec<DocumentLayer>,
     annotations: Vec<Annotation>,
 }
 
@@ -231,6 +239,7 @@ impl Design {
         let mut cells = Vec::new();
         let mut layers = Vec::new();
         let mut layer_ranges = Vec::new();
+        let mut document_layers = Vec::new();
         let mut annotations = Vec::new();
         let mut i = begin + 1;
         while i < stop {
@@ -240,19 +249,26 @@ impl Design {
                     return Err("layer extends beyond design".into());
                 }
                 let block = &lines[i + 1..e];
+                let cell_layer = field(block, "type") == Some("1");
+                let mut document_layer = DocumentLayer {
+                    name: field(block, "pszDescription")
+                        .unwrap_or(if cell_layer { "Cell layer" } else { "Layer" })
+                        .to_owned(),
+                    visible: field(block, "status") != Some("2"),
+                    start: i,
+                };
                 annotations::parse_layer(&lines, i..e + 1, &mut annotations);
-                if field(block, "type") == Some("1") {
+                if cell_layer {
                     let layer = layers.len();
                     layer_ranges.push(i..e + 1);
                     layers.push(Layer {
-                        name: field(block, "pszDescription")
-                            .unwrap_or("Cell layer")
-                            .to_owned(),
+                        name: document_layer.name.clone(),
                         status: field(block, "status")
                             .unwrap_or("0")
                             .parse()
                             .map_err(|_| "invalid layer status")?,
                     });
+                    document_layer.visible = layers[layer].status != 2;
                     let mut j = i + 1;
                     while j < e {
                         if lines[j].trim() == "[TYPE:QCADCell]" {
@@ -269,6 +285,7 @@ impl Design {
                         j += 1;
                     }
                 }
+                document_layers.push(document_layer);
                 i = e;
             }
             i += 1;
@@ -283,8 +300,23 @@ impl Design {
             newline: if text.contains("\r\n") { "\r\n" } else { "\n" }.into(),
             endings,
             layer_ranges,
+            document_layers,
             annotations,
         })
+    }
+    pub fn document_layers(&self) -> &[DocumentLayer] {
+        &self.document_layers
+    }
+    pub(crate) fn cell_document_layer(&self, cell: &Cell) -> usize {
+        self.document_layer_index(self.layer_ranges[cell.layer].start)
+    }
+    pub(crate) fn annotation_document_layer(&self, annotation: &Annotation) -> usize {
+        self.document_layer_index(annotation.layer_start)
+    }
+    fn document_layer_index(&self, start: usize) -> usize {
+        self.document_layers
+            .binary_search_by_key(&start, |layer| layer.start)
+            .expect("parsed object belongs to a document layer")
     }
     pub fn cell(&self, id: usize) -> Result<&Cell> {
         self.cells

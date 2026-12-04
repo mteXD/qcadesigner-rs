@@ -51,7 +51,7 @@ pub struct Annotation {
     pub kind: AnnotationKind,
     pub visible: bool,
     range: std::ops::Range<usize>,
-    layer_start: usize,
+    pub(super) layer_start: usize,
 }
 
 pub(super) fn parse_layer(

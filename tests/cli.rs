@@ -795,3 +795,90 @@ fn print_rejects_invalid_custom_margins_before_creating_output() {
         assert!(!output.exists());
     }
 }
+
+#[test]
+fn print_selected_document_layers_control_content_and_bounds() {
+    use qcadesigner_rs::legacy::{AnnotationKind, Bounds, Design, Function, NewCell};
+
+    let scratch = Scratch::new();
+    let path = |name: &str| scratch.0.join(name).to_str().unwrap().to_owned();
+    let fixture = path("layers.qca");
+    let mut design = Design::load("tests/reference/wire.qca").unwrap();
+    design
+        .add_annotation(
+            Bounds {
+                x: 110.,
+                y: 0.,
+                width: 30.,
+                height: 10.,
+            },
+            AnnotationKind::Label {
+                text: "NOTE".into(),
+                rgb: [0, 0, 0],
+            },
+        )
+        .unwrap();
+    let distant = design.add_layer("Distant").unwrap();
+    let mut cell = NewCell::at(distant, 600., 0.);
+    cell.properties.function = Some(Function::Output);
+    cell.properties.label = Some("FAR".into());
+    design.add_cell(cell).unwrap();
+    let text = design.text().replace(
+        "status=0\npszDescription=Drawing",
+        "status=2\npszDescription=Drawing",
+    );
+    fs::write(&fixture, text).unwrap();
+
+    let run = cli(&["inspect", &fixture, "--layers", "true"]);
+    assert!(run.status.success());
+    assert_eq!(
+        String::from_utf8(run.stdout).unwrap(),
+        "print_layer\tvisible\tname\n1\ttrue\tMain Cell Layer\n2\tfalse\tDrawing\n3\ttrue\tDistant\n"
+    );
+    for (name, layers, pages, labels, view) in [
+        ("default", None, 4, [true, false], "-15 -24 186 261"),
+        ("main", Some("1"), 1, [false, false], "-15 -24 186 261"),
+        ("drawing", Some("2"), 1, [false, true], "104 -6 186 261"),
+        (
+            "distant-and-drawing",
+            Some("3,2"),
+            3,
+            [true, true],
+            "104 -24 186 261",
+        ),
+    ] {
+        let output = path(&format!("{name}.html"));
+        let mut args = vec![
+            "print", &fixture, "--scale", "1", "--center", "false", "--output", &output,
+        ];
+        if let Some(layers) = layers {
+            args.extend(["--layers", layers]);
+        }
+        let run = cli(&args);
+        assert!(
+            run.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let html = fs::read_to_string(output).unwrap();
+        assert_eq!(
+            html.matches("<section class=\"print-tile\"").count(),
+            pages,
+            "{name}"
+        );
+        assert!(html.contains(&format!("viewBox=\"{view}\"")), "{name}");
+        assert_eq!(html.contains(">FAR</text>"), labels[0], "{name}");
+        assert_eq!(html.contains(">NOTE</text>"), labels[1], "{name}");
+    }
+    let invalid = path("invalid.html");
+    for (layers, error) in [
+        ("4", "unknown print layer 4"),
+        ("0", "expected a positive integer"),
+        ("1,", "expected a positive integer"),
+    ] {
+        let run = cli(&["print", &fixture, "--output", &invalid, "--layers", layers]);
+        assert!(!run.status.success());
+        assert!(String::from_utf8_lossy(&run.stderr).contains(error));
+        assert!(!std::path::Path::new(&invalid).exists());
+    }
+}

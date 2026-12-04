@@ -816,14 +816,14 @@ fn ruler_axis_aligned_pick_and_update_are_undoable() {
 
 #[test]
 fn print_dialog_exports_two_tiles_when_selected() {
-    let html = print_dialog_export(false, None);
+    let html = print_dialog_export(false, None, false);
     assert_eq!(html.matches("<section class=\"print-tile\"").count(), 2);
     assert!(html.contains("Page 2/2 · Column 2, row 1"));
 }
 
 #[test]
 fn print_dialog_fixed_scale_paginates_oversized_design() {
-    let html = print_dialog_export(true, None);
+    let html = print_dialog_export(true, None, false);
     assert_eq!(html.matches("<section class=\"print-tile\"").count(), 4);
     assert!(html.contains("Page 4/4 · Column 4, row 1"));
     assert!(html.contains("viewBox=\"-72 -130.5 186 261\""));
@@ -831,17 +831,31 @@ fn print_dialog_fixed_scale_paginates_oversized_design() {
 
 #[test]
 fn print_dialog_left_margin_changes_fixed_scale_sheet_count() {
-    let html = print_dialog_export(true, Some("60"));
+    let html = print_dialog_export(true, Some("60"), false);
     assert!(html.contains("margin:12mm 12mm 12mm 60mm"));
     assert_eq!(html.matches("<section class=\"print-tile\"").count(), 5);
     assert!(html.contains("viewBox=\"-45 -130.5 138 261\""));
 }
 
-fn print_dialog_export(fixed: bool, left_margin: Option<&str>) -> String {
+#[test]
+fn print_dialog_unchecking_distant_layer_excludes_content_and_bounds() {
+    let html = print_dialog_export(true, None, true);
+    assert_eq!(html.matches("<section class=\"print-tile\"").count(), 1);
+    assert!(html.contains("viewBox=\"-63 -130.5 186 261\""));
+    assert!(!html.contains(">FAR</text>"));
+}
+
+fn print_dialog_export(fixed: bool, left_margin: Option<&str>, exclude_layer: bool) -> String {
     let ctx = egui::Context::default();
     let mut app = App::default();
     let mut design = Design::parse(include_str!("../../../tests/reference/wire.qca")).unwrap();
-    if fixed {
+    if exclude_layer {
+        let layer = design.add_layer("Distant").unwrap();
+        let mut cell = NewCell::at(layer, 600., 0.);
+        cell.properties.label = Some("FAR".into());
+        cell.properties.function = Some(Function::Output);
+        design.add_cell(cell).unwrap();
+    } else if fixed {
         design.move_cell(4, 540., 0.).unwrap();
     }
     app.replace_document(design, None);
@@ -860,8 +874,17 @@ fn print_dialog_export(fixed: bool, left_margin: Option<&str>) -> String {
         frame(&mut app, &ctx, vec![egui::Event::Text(value.into())], false);
         frame(&mut app, &ctx, vec![key(Key::Enter)], false);
     }
+    if exclude_layer {
+        let header = app.layout["file print layers"].center();
+        click(&mut app, &ctx, header);
+        ctx.style_mut(|style| style.animation_time = 0.);
+        frame(&mut app, &ctx, vec![], false);
+        frame(&mut app, &ctx, vec![], false);
+        let layer = app.layout["file print second layer"].center();
+        click(&mut app, &ctx, layer);
+    }
     let path = std::env::temp_dir().join(format!(
-        "qca-gui-tiles-{}-{fixed}-{}.html",
+        "qca-gui-tiles-{}-{fixed}-{exclude_layer}-{}.html",
         std::process::id(),
         left_margin.unwrap_or("default")
     ));

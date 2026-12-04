@@ -156,3 +156,12 @@ Omit both `--pages` and `--scale` to fit the design on one sheet. An explicit gr
 For a fixed physical scale, select **Use fixed scale** after enabling tiled printing. The exporter computes the sheet count from the selected paper and scale. For example, `qca print DESIGN.qca --scale 0.5 --output SCALED.html` allocates 0.5 mm on paper per nanometer in the design. Print at 100% and disable the browser's headers and footers to preserve that scale.
 
 Set each sheet edge under **Margins (mm)** or use `--margins TOP,RIGHT,BOTTOM,LEFT`, for example `--margins 20,25,15,35`. Each edge defaults to 12 mm. Margins apply to the selected paper orientation in all three print modes. They must be finite and nonnegative and leave room for the drawing and its 12 mm title band.
+
+Open **Layers to print** in the print dialog to choose which layers contribute to the drawing and its page bounds. An open print dialog starts with the visible layers checked, and you can also check a hidden layer for that export.
+
+```sh
+qca inspect DESIGN.qca --layers true
+qca print DESIGN.qca --layers 1,3 --output SELECTED.html
+```
+
+Use the `print_layer` numbers from the layer listing. They count all layer records in file order, including drawing layers. Omitting `--layers` uses the visible layers.

@@ -14,13 +14,15 @@ fn escape(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Options {
     pub landscape: bool,
     pub monochrome: bool,
     pub letter: bool,
     pub margins: Margins,
     pub tiles: Option<Tiles>,
+    /// Zero-based document layer indices. By default, print visible layers.
+    pub layers: Option<Vec<usize>>,
 }
 
 /// Distances in millimeters from the edges of the oriented sheet.
@@ -195,22 +197,46 @@ pub fn write_html(
     options: Options,
     mut writer: impl IoWrite,
 ) -> Result<()> {
+    let selected = options
+        .layers
+        .as_ref()
+        .map(|layers| {
+            let mut included = vec![false; design.document_layers().len()];
+            for &layer in layers {
+                let Some(entry) = included.get_mut(layer) else {
+                    return Err(format!("unknown print layer {}", layer.saturating_add(1)));
+                };
+                *entry = true;
+            }
+            Ok(included)
+        })
+        .transpose()?;
     let cells: Vec<_> = design
         .cells
         .iter()
-        .filter(|c| design.layers[c.layer].status != 2)
+        .filter(|c| match &selected {
+            Some(included) => included[design.cell_document_layer(c)],
+            None => design.layers[c.layer].status != 2,
+        })
         .collect();
     let annotations: Vec<_> = design
         .annotations()
         .iter()
         .filter(|a| {
-            a.visible
+            let included = match &selected {
+                Some(included) => included[design.annotation_document_layer(a)],
+                None => a.visible,
+            };
+            included
                 && !matches!(
                     a.kind,
                     AnnotationKind::Substrate { .. } | AnnotationKind::Ruler { .. }
                 )
         })
         .collect();
+    if selected.is_some() && cells.is_empty() && annotations.is_empty() {
+        return Err("the selected print layers contain no printable objects".into());
+    }
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
     let mut include = |bounds: Bounds| {
